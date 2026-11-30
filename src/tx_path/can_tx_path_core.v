@@ -25,6 +25,7 @@ module can_tx_path_core #(
     output wire tx_active,
     output wire bus_idle,
     output wire can_tx_bit,
+    output wire tx_start_of_frame,
 
     output wire destuff_en,
     output wire destuff_reset,
@@ -43,16 +44,21 @@ module can_tx_path_core #(
     output wire tx_arblst_pulse,
     output wire rx_ok_pulse,
     output wire tx_busy,
-    output wire [7:0] tec,
-    output wire [7:0] rec,
-    output wire [1:0] estat,
-    output wire errwrn,
-    output wire bus_off,
     output wire err_acker,
     output wire err_berr,
     output wire err_ster,
     output wire err_fmer,
-    output wire err_crcer
+    output wire err_crcer,
+
+    // ISO 11898-1 §8.11 / §8.3 pulses for EML module
+    output wire rec_11bit_pulse,
+    output wire rx_error_pulse,
+    output wire tx_error_plus8_pulse,
+    output wire rx_error_plus8_pulse,
+    output wire passive_err_dom,
+    input wire [1:0] estat,
+    input wire bus_off,
+    output wire tx_error_count_pulse
 );
 
     wire [28:0] tx_rd_id;
@@ -84,6 +90,7 @@ module can_tx_path_core #(
         .can_clk(can_clk), .can_rst_n_sync(can_rst_n_sync),
         .sample_point(sample_point), .sampled_bit(sampled_bit), .bit_tick(bit_tick),
         .tx_active(tx_active), .bus_idle(bus_idle), .can_tx_bit(can_tx_bit),
+        .tx_start_of_frame(tx_start_of_frame),
         .cen(cen), .lback_mode(lback_mode), .sleep_mode(sleep_mode),
         .tx_frame_avail(tx_frame_avail), .tx_rd_id(tx_rd_id), .tx_rd_ide(tx_rd_ide),
         .tx_rd_rtr(tx_rd_rtr), .tx_rd_dlc(tx_rd_dlc), .tx_rd_data(tx_rd_data),
@@ -96,10 +103,16 @@ module can_tx_path_core #(
         .rx_frame_dlcr(rx_frame_dlcr), .rx_frame_dw1r(rx_frame_dw1r),
         .rx_frame_dw2r(rx_frame_dw2r), .tx_success_pulse(tx_success_pulse),
         .tx_error_pulse(tx_error_pulse), .tx_arblst_pulse(tx_arblst_pulse),
-        .rx_ok_pulse(rx_ok_pulse), .tx_busy(tx_busy), .tec(tec), .rec(rec),
-        .estat(estat), .errwrn(errwrn), .bus_off(bus_off),
+        .rx_ok_pulse(rx_ok_pulse), .tx_busy(tx_busy),
+        .estat(estat), .bus_off(bus_off),
         .err_acker(err_acker), .err_berr(err_berr), .err_ster(err_ster),
-        .err_fmer(err_fmer), .err_crcer(err_crcer)
+        .err_fmer(err_fmer), .err_crcer(err_crcer),
+        .rec_11bit_pulse(rec_11bit_pulse),
+        .rx_error_pulse(rx_error_pulse),
+        .tx_error_plus8_pulse(tx_error_plus8_pulse),
+        .rx_error_plus8_pulse(rx_error_plus8_pulse),
+        .passive_err_dom(passive_err_dom),
+        .tx_error_count_pulse(tx_error_count_pulse)
     );
 
 endmodule

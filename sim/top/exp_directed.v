@@ -1,16 +1,31 @@
 `timescale 1ns/1ps
 module exp;
-  reg pclk=0, can_clk=0, rstn=0;
+  // +CLK0/CLK1 are CAN-clock half-periods in ps; +BTR0/BTR1 are node BTR values in hex.
+  // The shared +BTR value sets both nodes before either per-node override.
+  reg pclk=0, rstn=0;
+  reg can_clk0=0, can_clk1=0;
+  integer h0=25000, h1=25000;
+  initial begin
+    if (!$value$plusargs("CLK0=%d", h0)) h0=25000;
+    if (h0 < 1) $fatal(1, "CLK0 half-period must be at least 1 ps");
+    forever #(h0/1000.0) can_clk0=~can_clk0;
+  end
+  initial begin
+    if (!$value$plusargs("CLK1=%d", h1)) h1=25000;
+    if (h1 < 1) $fatal(1, "CLK1 half-period must be at least 1 ps");
+    forever #(h1/1000.0) can_clk1=~can_clk1;
+  end
+  wire can_clk = can_clk0;
+  reg [31:0] btr0=32'h095, btr1=32'h095;
   always #5 pclk=~pclk;
-  always #25 can_clk=~can_clk; // 20 MHz
   reg [11:0] a0,a1; reg s0=0,s1=0,e0=0,e1=0,w0=0,w1=0; reg [31:0] d0=0,d1=0;
   wire [31:0] rd0,rd1; wire pr0,pr1,er0,er1,irq0,irq1,tx0,tx1;
   wire bus = tx0 & tx1;
-  can_top n0(.s_apb_pclk(pclk),.s_apb_presetn(rstn),.can_clk(can_clk),.can_resetn(rstn),
+  can_top n0(.s_apb_pclk(pclk),.s_apb_presetn(rstn),.can_clk(can_clk0),.can_resetn(rstn),
     .s_apb_paddr(a0),.s_apb_psel(s0),.s_apb_penable(e0),.s_apb_pwrite(w0),.s_apb_pwdata(d0),
     .s_apb_pstrb(4'hF),.s_apb_pprot(3'b0),.s_apb_prdata(rd0),.s_apb_pready(pr0),.s_apb_pslverr(er0),
     .can_rx(bus),.can_tx(tx0),.can_irq(irq0));
-  can_top n1(.s_apb_pclk(pclk),.s_apb_presetn(rstn),.can_clk(can_clk),.can_resetn(rstn),
+  can_top n1(.s_apb_pclk(pclk),.s_apb_presetn(rstn),.can_clk(can_clk1),.can_resetn(rstn),
     .s_apb_paddr(a1),.s_apb_psel(s1),.s_apb_penable(e1),.s_apb_pwrite(w1),.s_apb_pwdata(d1),
     .s_apb_pstrb(4'hF),.s_apb_pprot(3'b0),.s_apb_prdata(rd1),.s_apb_pready(pr1),.s_apb_pslverr(er1),
     .can_rx(bus),.can_tx(tx1),.can_irq(irq1));
@@ -46,6 +61,9 @@ module exp;
   integer i;
   initial begin
     if (!$value$plusargs("SCEN=%d", scen)) scen=0;
+    if ($value$plusargs("BTR=%h", btrv)) begin btr0=btrv; btr1=btrv; end
+    if ($value$plusargs("BTR0=%h", btrv)) btr0=btrv;
+    if ($value$plusargs("BTR1=%h", btrv)) btr1=btrv;
     #200; rstn=1; #500;
     if (scen==0) begin
       $display("SCEN0: register reset values (node0)");
@@ -80,9 +98,13 @@ module exp;
     end
     if (scen==2 || scen==22) begin
       $display("SCEN2: two nodes, node0 TXs, node1 ACKs. Does node0 receive its own frame?");
+      $display("CONFIG clk0_half_ps=%0d clk1_half_ps=%0d btr0=%03h btr1=%03h",
+               h0, h1, btr0[8:0], btr1[8:0]);
       wr0(12'h020, 32'hFFFFFFFF); wr1(12'h020, 32'hFFFFFFFF);
-      if ($value$plusargs("BTR=%h", btrv)) begin wr0(12'h00C, btrv); wr1(12'h00C, btrv); end
+      wr0(12'h00C, btr0); wr1(12'h00C, btr1);
       if ($value$plusargs("BRP=%d", brpv)) begin wr0(12'h008, brpv); wr1(12'h008, brpv); end
+      if ($value$plusargs("BRP0=%d", brpv)) wr0(12'h008, brpv);
+      if ($value$plusargs("BRP1=%d", brpv)) wr1(12'h008, brpv);
       wr0(12'h000, 32'h2); wr1(12'h000, 32'h2);
       #2000;
       wr0(12'h030, 32'h24600000); wr0(12'h034, 32'h10000000); if(!$value$plusargs("DATA=%h", dv)) dv=32'h5A; wr0(12'h038, dv); wr0(12'h03C, 0);

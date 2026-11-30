@@ -19,7 +19,7 @@ module acceptance_filter (
     wire match3 = uaf[2] && ((msg_id_in & afmr3) == (afir3 & afmr3));
     wire match4 = uaf[3] && ((msg_id_in & afmr4) == (afir4 & afmr4));
 
-    // If all UAF bits are 0, all messages are accepted by default per DS791 specification
+    // If all UAF bits are 0, all messages are accepted by default
     assign filter_match = (uaf == 4'b0000) ? 1'b1 : (match1 | match2 | match3 | match4);
 
 endmodule

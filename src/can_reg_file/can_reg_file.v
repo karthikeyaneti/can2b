@@ -189,6 +189,11 @@ module can_reg_file #(
         {8{reg_wstrb[3]}}, {8{reg_wstrb[2]}},
         {8{reg_wstrb[1]}}, {8{reg_wstrb[0]}}
     };
+    wire [3:0] tx_dlc_wdata =
+        (reg_wdata[31:28] != 4'd0) ? reg_wdata[31:28] : reg_wdata[3:0];
+    wire tx_dlc_write_invalid =
+        ((reg_addr == ADDR_TX_DLC) || (reg_addr == ADDR_TXHPB_DLC)) &&
+        (tx_dlc_wdata > 4'd8);
 
     wire [31:0] isr_hw_set =
           (arblst             ? 32'h8000_0001 : 32'd0)
@@ -271,6 +276,10 @@ module can_reg_file #(
                             cen_reg   <= 1'b0;
                             lback_reg <= 1'b0;
                             sleep_reg <= 1'b0;
+                            brp       <= 8'd0;
+                            tseg1     <= 4'd5;
+                            tseg2     <= 3'd2;
+                            sjw       <= 2'd1;
                             ier_reg   <= 32'd0;
                         end else begin
                             // CEN bit: SRR[1]=CEN
@@ -296,11 +305,16 @@ module can_reg_file #(
                     end
 
                     ADDR_BTR: begin
-                        if (config_mode && reg_wstrb[0]) begin
-                            // Xilinx DS791 BTR: [3:0]=TSEG1, [6:4]=TSEG2, [8:7]=SJW
-                            tseg1 <= reg_wdata[3:0];
-                            tseg2 <= reg_wdata[6:4];
-                            sjw   <= reg_wdata[8:7];
+                        if (config_mode) begin
+                            // BTR: [3:0]=TSEG1, [6:4]=TSEG2, [8:7]=SJW
+                            if (reg_wstrb[0]) begin
+                                tseg1  <= reg_wdata[3:0];
+                                tseg2  <= reg_wdata[6:4];
+                                sjw[0] <= reg_wdata[7];
+                            end
+                            if (reg_wstrb[1]) begin
+                                sjw[1] <= reg_wdata[8];
+                            end
                         end
                     end
 
@@ -324,7 +338,8 @@ module can_reg_file #(
                     end
 
                     ADDR_TX_DLC: begin
-                        tx_dlc <= (reg_wdata[31:28] != 4'd0) ? reg_wdata[31:28] : reg_wdata[3:0];
+                        if (!tx_dlc_write_invalid)
+                            tx_dlc <= tx_dlc_wdata;
                     end
 
                     ADDR_TX_DW1: begin
@@ -345,7 +360,8 @@ module can_reg_file #(
                     end
 
                     ADDR_TXHPB_DLC: begin
-                        tx_hpb_dlc <= (reg_wdata[31:28] != 4'd0) ? reg_wdata[31:28] : reg_wdata[3:0];
+                        if (!tx_dlc_write_invalid)
+                            tx_hpb_dlc <= tx_dlc_wdata;
                     end
 
                     ADDR_TXHPB_DW1: begin
@@ -378,6 +394,11 @@ module can_reg_file #(
             // Unified non-overwriting assignment for isr_reg
             if (reg_wr_en && is_valid_addr && !is_readonly && (reg_addr == ADDR_SRR) && reg_wstrb[0] && reg_wdata[0]) begin
                 isr_reg <= 32'd0;
+            end else if (config_mode) begin
+                if (reg_wr_en && is_valid_addr && !is_readonly && (reg_addr == ADDR_ICR))
+                    isr_reg <= ((isr_reg & ~masked_wdata) | isr_hw_set) & ~32'hCAF0_0F53;
+                else
+                    isr_reg <= (isr_reg | isr_hw_set) & ~32'hCAF0_0F53;
             end else if (reg_wr_en && is_valid_addr && !is_readonly && (reg_addr == ADDR_ICR)) begin
                 isr_reg <= (isr_reg & ~masked_wdata) | isr_hw_set;
             end else begin
@@ -385,7 +406,7 @@ module can_reg_file #(
             end
 
             // Unified non-overwriting assignment for esr_reg
-            if (reg_wr_en && is_valid_addr && !is_readonly && (reg_addr == ADDR_SRR) && reg_wstrb[0] && reg_wdata[0]) begin
+            if (config_mode || (reg_wr_en && is_valid_addr && !is_readonly && (reg_addr == ADDR_SRR) && reg_wstrb[0] && reg_wdata[0])) begin
                 esr_reg <= 32'd0;
             end else if (reg_wr_en && is_valid_addr && !is_readonly && (reg_addr == ADDR_ESR)) begin
                 esr_reg <= (esr_reg & ~masked_wdata) | esr_hw_set;
@@ -409,8 +430,10 @@ module can_reg_file #(
         if (reg_wr_en) begin
             if (!is_valid_addr || is_readonly) begin
                 reg_err = 1'b1;
-            end else if ((reg_addr == ADDR_BRPR || reg_addr == ADDR_BTR) && !config_mode) begin
-                // Writing timing registers when CEN=1 triggers error
+            end else if (tx_dlc_write_invalid) begin
+                reg_err = 1'b1;
+            end else if ((reg_addr == ADDR_BRPR || reg_addr == ADDR_BTR || reg_addr == ADDR_MSR) && !config_mode) begin
+                // Writing timing/mode registers when CEN=1 triggers error
                 reg_err = 1'b1;
             end
         end else if (reg_rd_en) begin

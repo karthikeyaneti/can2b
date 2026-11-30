@@ -34,7 +34,7 @@ module rx_fifo #(
 
     assign wr_data = {rx_push_idr, rx_push_dlcr, rx_push_dw1r, rx_push_dw2r};
 
-    // Instantiate dual-clock asynchronous CAN FIFO
+    // Dual-clock asynchronous CAN FIFO
     can_fifo #(
         .DATA_WIDTH(DATA_WIDTH),
         .ADDR_WIDTH(ADDR_WIDTH)

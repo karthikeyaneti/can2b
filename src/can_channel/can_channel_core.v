@@ -20,6 +20,7 @@ module can_channel_core #(
     input  wire [3:0]  reg_wstrb,
     output wire [31:0] reg_rdata,
     output wire        reg_err,
+    output wire        reg_wait,
 
     // CAN Engine Clock
     input  wire        can_clk,
@@ -107,26 +108,113 @@ module can_channel_core #(
     wire        bsp_tx_busy;
     wire        bsp_tx_active;
     wire        bsp_bus_idle;
+    wire        bsp_tx_start_of_frame;
     wire        bsp_tx_success;
     wire        bsp_tx_error;
     wire        bsp_tx_arblst;
     wire        bsp_rx_ok;
-    wire [7:0]  bsp_tec;
-    wire [7:0]  bsp_rec;
-    wire [1:0]  bsp_estat;
-    wire        bsp_errwrn;
-    wire        bsp_bus_off;
     wire        bsp_err_acker;
     wire        bsp_err_berr;
     wire        bsp_err_ster;
     wire        bsp_err_fmer;
     wire        bsp_err_crcer;
+    wire        bsp_rec_11bit_pulse;
+    wire        bsp_rx_error_pulse;
+    wire        bsp_tx_error_plus8_pulse;
+    wire        bsp_rx_error_plus8_pulse;
+    wire        bsp_passive_err_dom;
+    wire        bsp_tx_error_count_pulse;
 
     wire [7:0]  eml_tec;
     wire [7:0]  eml_rec;
     wire [1:0]  eml_estat;
     wire        eml_errwrn;
     wire        eml_bus_off;
+
+    reg         status_req_p;
+    reg         status_read_seen_p;
+    reg         status_req_active_p;
+    reg         status_snapshot_valid_p;
+    reg [7:0]   status_tec_snapshot_p;
+    reg [7:0]   status_rec_snapshot_p;
+    reg [1:0]   status_estat_snapshot_p;
+    reg         status_ack_meta_p;
+    reg         status_ack_sync_p;
+
+    reg         status_req_meta_can;
+    reg         status_req_sync_can;
+    reg         status_req_seen_can;
+    reg         status_ack_can;
+    reg [17:0]  status_snapshot_can;
+
+    wire status_snapshot_read = reg_rd_en &&
+                                ((reg_addr == 12'h010) ||
+                                 (reg_addr == 12'h018));
+    assign reg_wait = status_snapshot_read && !status_snapshot_valid_p;
+
+    // APB requests one coherent TEC/REC/ESTAT snapshot; the CAN-domain
+    // payload is held stable until the four-phase request/acknowledge completes.
+    always @(posedge pclk or negedge presetn) begin
+        if (!presetn) begin
+            status_req_p             <= 1'b0;
+            status_read_seen_p       <= 1'b0;
+            status_req_active_p      <= 1'b0;
+            status_snapshot_valid_p  <= 1'b0;
+            status_tec_snapshot_p    <= 8'd0;
+            status_rec_snapshot_p    <= 8'd0;
+            status_estat_snapshot_p  <= 2'b00;
+            status_ack_meta_p        <= 1'b0;
+            status_ack_sync_p        <= 1'b0;
+        end else begin
+            status_ack_meta_p <= status_ack_can;
+            status_ack_sync_p <= status_ack_meta_p;
+
+            if (!status_snapshot_read)
+                status_read_seen_p <= 1'b0;
+
+            if (status_snapshot_read && !status_read_seen_p &&
+                !status_req_active_p && !status_ack_sync_p) begin
+                status_req_p        <= 1'b1;
+                status_req_active_p <= 1'b1;
+                status_read_seen_p  <= 1'b1;
+            end
+
+            if (status_req_active_p && status_ack_sync_p &&
+                !status_snapshot_valid_p) begin
+                {status_estat_snapshot_p, status_rec_snapshot_p,
+                 status_tec_snapshot_p} <= status_snapshot_can;
+                status_snapshot_valid_p <= 1'b1;
+            end
+
+            if (status_snapshot_read && status_snapshot_valid_p) begin
+                status_req_p            <= 1'b0;
+                status_req_active_p     <= 1'b0;
+                status_snapshot_valid_p <= 1'b0;
+            end
+        end
+    end
+
+    always @(posedge can_clk or negedge can_clk_rst_n) begin
+        if (!can_clk_rst_n) begin
+            status_req_meta_can <= 1'b0;
+            status_req_sync_can <= 1'b0;
+            status_req_seen_can <= 1'b0;
+            status_ack_can      <= 1'b0;
+            status_snapshot_can <= 18'd0;
+        end else begin
+            status_req_meta_can <= status_req_p;
+            status_req_sync_can <= status_req_meta_can;
+
+            if (!status_req_sync_can) begin
+                status_req_seen_can <= 1'b0;
+                status_ack_can      <= 1'b0;
+            end else if (!status_req_seen_can) begin
+                status_snapshot_can <= {eml_estat, eml_rec, eml_tec};
+                status_req_seen_can <= 1'b1;
+                status_ack_can      <= 1'b1;
+            end
+        end
+    end
 
     // TX FIFO status
     wire        tx_fifo_full;
@@ -215,8 +303,6 @@ module can_channel_core #(
     // CDC: Level synchronizers for CAN->pclk status signals
     wire sync_tx_busy, sync_bus_idle, sync_bus_off, sync_errwrn;
     wire sync_rx_fifo_full;
-    wire [1:0] sync_estat;
-    wire [7:0] sync_tec, sync_rec;
     wire sync_err_acker, sync_err_berr, sync_err_ster, sync_err_fmer, sync_err_crcer;
 
     two_ff_synchronizer #(.WIDTH(1), .INIT_VALUE(1'b0)) tx_busy_sync (
@@ -233,15 +319,6 @@ module can_channel_core #(
     );
     two_ff_synchronizer #(.WIDTH(1), .INIT_VALUE(1'b0)) rx_fifo_full_sync (
         .clk(pclk), .rst_n_sync(presetn), .async_in(rx_fifo_full), .sync_out(sync_rx_fifo_full)
-    );
-    two_ff_synchronizer #(.WIDTH(2), .INIT_VALUE(2'b00)) estat_sync (
-        .clk(pclk), .rst_n_sync(presetn), .async_in(eml_estat), .sync_out(sync_estat)
-    );
-    two_ff_synchronizer #(.WIDTH(8), .INIT_VALUE(8'd0)) tec_sync (
-        .clk(pclk), .rst_n_sync(presetn), .async_in(eml_tec), .sync_out(sync_tec)
-    );
-    two_ff_synchronizer #(.WIDTH(8), .INIT_VALUE(8'd0)) rec_sync (
-        .clk(pclk), .rst_n_sync(presetn), .async_in(eml_rec), .sync_out(sync_rec)
     );
     // Error event signals are one-cycle pulses from can_bsp; use pulse_synchronizer
     // for proper CDC from CAN clock domain to APB clock domain.
@@ -333,9 +410,9 @@ module can_channel_core #(
         .sleep_mode_entered(1'b0),
         .wakeup_event    (1'b0),
         .error_warning   (sync_errwrn),
-        .estat           (sync_estat),
-        .tec             (sync_tec),
-        .rec             (sync_rec),
+        .estat           (status_estat_snapshot_p),
+        .tec             (status_tec_snapshot_p),
+        .rec             (status_rec_snapshot_p),
         .bus_idle        (sync_bus_idle),
         .bus_busy        (~sync_bus_idle),
         .acfb_busy       (1'b0),
@@ -378,6 +455,7 @@ module can_channel_core #(
         .rx_in          (rx_in_muxed),
         .bus_idle       (bsp_bus_idle),
         .tx_active      (bsp_tx_active),
+        .tx_start_of_frame(bsp_tx_start_of_frame),
         .tx_bit         (can_tx_bit),
         .hard_sync_pulse(),
         .resync_pulse   (),
@@ -395,6 +473,7 @@ module can_channel_core #(
         .lback_mode(lback), .sleep_mode(sleep_mode), .sample_point(sample_point),
         .sampled_bit(sampled_bit_effective), .bit_tick(bit_tick),
         .tx_active(bsp_tx_active), .bus_idle(bsp_bus_idle), .can_tx_bit(can_tx_bit),
+        .tx_start_of_frame(bsp_tx_start_of_frame),
         .destuff_en(destuff_en), .destuff_reset(destuff_reset),
         .destuffed_bit_out(destuffed_bit_out), .destuffed_bit_valid(destuffed_bit_valid),
         .stuff_bit_dropped(stuff_bit_dropped), .stuff_error(stuff_error),
@@ -402,24 +481,30 @@ module can_channel_core #(
         .rx_frame_dlcr(rx_frame_dlcr), .rx_frame_dw1r(rx_frame_dw1r),
         .rx_frame_dw2r(rx_frame_dw2r), .tx_success_pulse(bsp_tx_success),
         .tx_error_pulse(bsp_tx_error), .tx_arblst_pulse(bsp_tx_arblst),
-        .rx_ok_pulse(bsp_rx_ok), .tx_busy(bsp_tx_busy), .tec(bsp_tec),
-        .rec(bsp_rec), .estat(bsp_estat), .errwrn(bsp_errwrn),
-        .bus_off(bsp_bus_off), .err_acker(bsp_err_acker), .err_berr(bsp_err_berr),
-        .err_ster(bsp_err_ster), .err_fmer(bsp_err_fmer), .err_crcer(bsp_err_crcer)
+        .rx_ok_pulse(bsp_rx_ok), .tx_busy(bsp_tx_busy),
+        .err_acker(bsp_err_acker), .err_berr(bsp_err_berr),
+        .err_ster(bsp_err_ster), .err_fmer(bsp_err_fmer), .err_crcer(bsp_err_crcer),
+        .rec_11bit_pulse(bsp_rec_11bit_pulse),
+        .rx_error_pulse(bsp_rx_error_pulse),
+        .tx_error_plus8_pulse(bsp_tx_error_plus8_pulse),
+        .rx_error_plus8_pulse(bsp_rx_error_plus8_pulse),
+        .passive_err_dom(bsp_passive_err_dom),
+        .estat(eml_estat), .bus_off(eml_bus_off),
+        .tx_error_count_pulse(bsp_tx_error_count_pulse)
     );
 
     error_management_logic u_eml (
         .can_clk         (can_clk),
         .can_rst_n_sync  (can_engine_rst_n),
+        .cen             (cen),
         .tx_success      (bsp_tx_success),
-        .tx_error        (bsp_tx_error),
+        .tx_error        (bsp_tx_error_count_pulse),
+        .tx_error_plus8  (bsp_tx_error_plus8_pulse),
         .arbitration_lost(bsp_tx_arblst),
         .rx_success      (bsp_rx_ok),
-        .err_acker       (bsp_err_acker),
-        .err_berr        (bsp_err_berr),
-        .err_ster        (bsp_err_ster),
-        .err_fmer        (bsp_err_fmer),
-        .err_crcer       (bsp_err_crcer),
+        .rx_error        (bsp_rx_error_pulse),
+        .rx_error_plus8  (bsp_rx_error_plus8_pulse),
+        .rec_11bit_pulse (bsp_rec_11bit_pulse),
         .tec             (eml_tec),
         .rec             (eml_rec),
         .estat           (eml_estat),

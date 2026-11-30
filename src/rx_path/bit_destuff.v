@@ -75,8 +75,8 @@ module bit_destuff (
             destuffed_bit_valid <= 1'b0;
             stuff_bit_dropped   <= 1'b0;
             stuff_error         <= 1'b0;
-            run_len             <= 3'd1;
-            last_bit            <= DOMINANT;
+            run_len             <= 3'd0;
+            last_bit            <= RECESSIVE;
         end else if (destuff_reset) begin
             destuffed_bit_out   <= RECESSIVE;
             destuffed_bit_valid <= 1'b0;

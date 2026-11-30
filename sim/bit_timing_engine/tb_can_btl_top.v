@@ -22,7 +22,7 @@ module tb_can_btl_top;
     reg can_rst_n = 0;
     reg config_mode = 1;
 
-    reg [4:0] brp   = 5'd0;
+    reg [7:0] brp   = 8'd0;
     reg [3:0] tseg1 = 4'd5;
     reg [2:0] tseg2 = 3'd2;
     reg [1:0] sjw   = 2'd1;
@@ -30,6 +30,7 @@ module tb_can_btl_top;
     reg rx_in     = 1'b1;
     reg bus_idle  = 1'b1;
     reg tx_active = 1'b0;
+    reg tx_start_of_frame = 1'b0;
     reg tx_bit    = 1'b1;
 
     wire hard_sync_pulse, resync_pulse, sample_point, sampled_bit, bit_tick;
@@ -45,6 +46,7 @@ module tb_can_btl_top;
         .rx_in          (rx_in),
         .bus_idle       (bus_idle),
         .tx_active      (tx_active),
+        .tx_start_of_frame(tx_start_of_frame),
         .tx_bit         (tx_bit),
         .hard_sync_pulse(hard_sync_pulse),
         .resync_pulse   (resync_pulse),
@@ -103,6 +105,34 @@ module tb_can_btl_top;
         rx_in = 1'b0;
         #10 rx_in = 1'b1;
         #10 bus_idle = 1'b0;
+
+        // A transmitter becoming active for an error flag is not an SOF.
+        bus_idle = 1'b0;
+        rx_in = 1'b1;
+        tx_active = 1'b0;
+        tx_bit = 1'b1;
+        #30;
+        tx_active = 1'b1;
+        #10;
+        if (hard_sync_pulse)
+            $fatal(1, "tx_active rising edge incorrectly caused hard synchronization");
+
+        // Only the explicit SOF request from the transmitter may hard-sync.
+        tx_start_of_frame = 1'b1;
+        #1;
+        if (!hard_sync_pulse)
+            $fatal(1, "Explicit transmit SOF did not request hard synchronization");
+        @(posedge can_clk);
+        #1;
+        if (dut.bit_timing_logic.present_seg !== 2'b01)
+            $fatal(1, "Explicit transmit SOF did not restart the bit timing engine");
+        if (hard_sync_pulse)
+            $fatal(1, "Held SOF request retriggered hard synchronization");
+        repeat (4) @(posedge can_clk);
+        #1;
+        if (dut.bit_timing_logic.present_seg !== 2'b10 || hard_sync_pulse)
+            $fatal(1, "Held SOF request prevented normal bit-timing progress");
+        tx_start_of_frame = 1'b0;
 
         #150;
         $finish;

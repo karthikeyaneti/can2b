@@ -30,16 +30,15 @@ module apb_interface #(
     output  wire [DATA_WIDTH-1:0] reg_wdata,
     output  wire [STRB_WIDTH-1:0] reg_wstrb,
     input   wire [DATA_WIDTH-1:0] reg_rdata,
-    input   wire                  reg_err
+    input   wire                  reg_err,
+    input   wire                  reg_wait
 );
 
-    // The register bank is on this clock, so every valid APB access completes
-    // in its access phase without a wait state.
-    assign pready    = psel && penable;
-    assign pslverr   = (psel && penable) ? reg_err : 1'b0;
+    assign pready    = psel && penable && !reg_wait;
+    assign pslverr   = (psel && penable && pready) ? reg_err : 1'b0;
     assign prdata    = (psel && penable && !pwrite) ? reg_rdata : {DATA_WIDTH{1'b0}};
     assign reg_addr  = (psel && penable) ? paddr : {ADDR_WIDTH{1'b0}};
-    assign reg_wr_en = psel && penable && pwrite;
+    assign reg_wr_en = psel && penable && pwrite && pready;
     assign reg_rd_en = psel && penable && !pwrite;
     assign reg_wdata = pwdata;
     assign reg_wstrb = pstrb;

@@ -8,13 +8,16 @@ module exp;
   integer h0=25000, h1=25000;
   initial begin
     if (!$value$plusargs("CLK0=%d", h0)) h0=25000;
+    if (h0 < 1) $fatal(1, "CLK0 half-period must be at least 1 ps");
     forever #(h0/1000.0) can_clk0=~can_clk0;
   end
   initial begin
     if (!$value$plusargs("CLK1=%d", h1)) h1=25000;
+    if (h1 < 1) $fatal(1, "CLK1 half-period must be at least 1 ps");
     forever #(h1/1000.0) can_clk1=~can_clk1;
   end
   wire can_clk = can_clk0; // alias so probes/monitors below stay unchanged
+  reg [31:0] btr0=32'h095, btr1=32'h095;
   always #5 pclk=~pclk;
   reg [11:0] a0,a1; reg s0=0,s1=0,e0=0,e1=0,w0=0,w1=0; reg [31:0] d0=0,d1=0;
   wire [31:0] rd0,rd1; wire pr0,pr1,er0,er1,irq0,irq1,tx0,tx1;
@@ -59,6 +62,9 @@ module exp;
   integer i;
   initial begin
     if (!$value$plusargs("SCEN=%d", scen)) scen=0;
+    if ($value$plusargs("BTR=%h", btrv)) begin btr0=btrv; btr1=btrv; end
+    if ($value$plusargs("BTR0=%h", btrv)) btr0=btrv;
+    if ($value$plusargs("BTR1=%h", btrv)) btr1=btrv;
     #200; rstn=1; #500;
     if (scen==0) begin
       $display("SCEN0: register reset values (node0)");
@@ -93,12 +99,12 @@ module exp;
     end
     if (scen==2 || scen==22) begin
       $display("SCEN2: two nodes, node0 TXs, node1 ACKs. Does node0 receive its own frame?");
+      $display("CONFIG clk0_half_ps=%0d clk1_half_ps=%0d btr0=%03h btr1=%03h",
+               h0, h1, btr0[8:0], btr1[8:0]);
       wr0(12'h020, 32'hFFFFFFFF); wr1(12'h020, 32'hFFFFFFFF);
-      if ($value$plusargs("BTR=%h", btrv)) begin wr0(12'h00C, btrv); wr1(12'h00C, btrv); end
+      wr0(12'h00C, btr0); wr1(12'h00C, btr1);
       if ($value$plusargs("BRP=%d", brpv)) begin wr0(12'h008, brpv); wr1(12'h008, brpv); end
-      if ($value$plusargs("BTR0=%h", btrv)) wr0(12'h00C, btrv);
       if ($value$plusargs("BRP0=%d", brpv)) wr0(12'h008, brpv);
-      if ($value$plusargs("BTR1=%h", btrv)) wr1(12'h00C, btrv);
       if ($value$plusargs("BRP1=%d", brpv)) wr1(12'h008, brpv);
       wr0(12'h000, 32'h2); wr1(12'h000, 32'h2);
       #2000;

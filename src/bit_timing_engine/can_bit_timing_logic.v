@@ -14,6 +14,7 @@ module can_bit_timing_logic (
     input  wire       rx_sync,
     input  wire       bus_idle,     // from BSP
     input  wire       tx_active,    // from BSP
+    input  wire       tx_start_of_frame,
     input  wire       tx_bit,       // bit being transmitted
 
     output wire       hard_sync_pulse,
@@ -31,8 +32,8 @@ module can_bit_timing_logic (
     localparam [1:0] SEG_TSEG1 = 2'b10;
     localparam [1:0] SEG_TSEG2 = 2'b11;
 
-    // TSEG1: 1..16, TSEG2: 1..8, SJW: 1..4
-    localparam [4:0] MAX_TSEG1 = 5'd16;
+    // TSEG1: 1..16 (lengthenable up to 16+4=20 during resync), TSEG2: 1..8, SJW: 1..4
+    localparam [4:0] MAX_TSEG1 = 5'd20;
 
     reg [4:0] tseg1_eff;
     reg [4:0] tseg2_eff;
@@ -63,20 +64,15 @@ module can_bit_timing_logic (
 
     reg rx_sync_q;
     reg edge_pending;
+    reg tx_start_of_frame_q;
 
     wire dominant_edge = (rx_sync_q == RECESSIVE) && (rx_sync == DOMINANT);
 
-    reg tx_active_q;
-    always @(posedge can_clk or negedge can_rst_n_sync) begin
-        if (!can_rst_n_sync) tx_active_q <= 1'b0;
-        else tx_active_q <= tx_active;
-    end
-
     reg [1:0] present_seg;
 
-    wire tx_sof_start = tx_active && !tx_active_q;
     wire rx_sof_edge  = dominant_edge && (bus_idle || present_seg == SEG_IDLE) && !(tx_active && (tx_bit == DOMINANT));
-    wire hard_sync_now = tx_sof_start || rx_sof_edge;
+    wire tx_sof_request_edge = tx_start_of_frame && !tx_start_of_frame_q;
+    wire hard_sync_now = tx_sof_request_edge || rx_sof_edge;
     assign hard_sync_pulse = hard_sync_now;
 
     wire qualified_edge = dominant_edge &&
@@ -113,6 +109,13 @@ module can_bit_timing_logic (
     end
 
     wire consume_edge = tq_tick && edge_available;
+
+    always @(posedge can_clk or negedge can_rst_n_sync) begin
+        if (!can_rst_n_sync || config_mode)
+            tx_start_of_frame_q <= 1'b0;
+        else
+            tx_start_of_frame_q <= tx_start_of_frame;
+    end
 
     always @(posedge can_clk or negedge can_rst_n_sync) begin
         if (!can_rst_n_sync || config_mode) begin
@@ -155,7 +158,11 @@ module can_bit_timing_logic (
         if (tq_tick) begin
             case (present_seg)
                 SEG_IDLE: begin
-                    // IDLE state -> waiting for hard_sync_now
+                    if (!bus_idle) begin
+                        next_seg                = SEG_SYNC;
+                        next_tq_count           = 5'd0;
+                        next_sync_done_this_bit = 1'b0;
+                    end
                 end
 
                 SEG_SYNC: begin

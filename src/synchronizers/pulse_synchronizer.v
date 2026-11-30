@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
-// Transfers isolated pulses from a source clock domain to a destination
-// clock domain. Each source pulse toggles a bit; the destination detects the
+// Transfers isolated pulses from a source clock domain to a destination clock
+// domain. Each source pulse toggles a bit; the destination detects the
 // synchronized toggle change and produces one destination-clock pulse.
 module pulse_synchronizer (
     input  wire src_clk,

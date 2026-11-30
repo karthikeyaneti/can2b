@@ -13,6 +13,7 @@ module tb_apb_interface;
     wire [31:0] reg_wdata, reg_rdata;
     wire [3:0] reg_wstrb;
     wire reg_err;
+    reg reg_wait;
     integer failures;
 
     assign reg_rdata = 32'hCAFE_BABE;
@@ -25,12 +26,13 @@ module tb_apb_interface;
         .pprot(pprot), .prdata(prdata), .pready(pready), .pslverr(pslverr),
         .reg_addr(reg_addr), .reg_wr_en(reg_wr_en), .reg_rd_en(reg_rd_en),
         .reg_wdata(reg_wdata), .reg_wstrb(reg_wstrb), .reg_rdata(reg_rdata),
-        .reg_err(reg_err)
+        .reg_err(reg_err), .reg_wait(reg_wait)
     );
 
     initial begin
         pclk = 0; presetn = 0; psel = 0; penable = 0; pwrite = 0;
         paddr = 0; pwdata = 0; pstrb = 0; pprot = 0; failures = 0;
+        reg_wait = 0;
         #12 presetn = 1;
 
         @(negedge pclk);
@@ -49,6 +51,18 @@ module tb_apb_interface;
         if (!pready || pslverr || reg_wr_en || !reg_rd_en ||
             prdata !== 32'hCAFE_BABE)
             failures = failures + 1;
+        @(negedge pclk); psel = 0; penable = 0;
+
+        @(negedge pclk);
+        paddr = 12'h010; psel = 1; pwrite = 0; penable = 1;
+        reg_wait = 1;
+        #1;
+        if (pready || pslverr || !reg_rd_en || prdata !== 32'hCAFE_BABE)
+            failures = failures + 1;
+        @(negedge pclk);
+        reg_wait = 0;
+        #1;
+        if (!pready || pslverr || !reg_rd_en) failures = failures + 1;
         @(negedge pclk); psel = 0; penable = 0;
 
         @(negedge pclk);

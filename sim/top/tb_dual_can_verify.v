@@ -169,6 +169,294 @@ module tb_dual_can_verify;
     if (can_node1.u_can_ch0.rx_dw2r_host === 32'h00000000) $display("  -> DW2 Verified");
     else $fatal(1, "  -> DW2 ERROR: got 0x%08h", can_node1.u_can_ch0.rx_dw2r_host);
 
+    //-------------------------------------------------------------
+    // Phase 2: Simultaneous TX Arbitration Loss & RX Continuation
+    //-------------------------------------------------------------
+    release can_node0.u_can_ch0.u_reg_file.cen_reg;
+    release can_node1.u_can_ch0.u_reg_file.cen_reg;
+    // Hardware reset both cores so TX/RX FIFOs are clean for Phase 2
+    reset_rtl = 1'b0;
+    #500;
+    reset_rtl = 1'b1;
+    #200;
+    apb_write_0(ADDR_MSR,  32'h00000000);
+    apb_write_1(ADDR_MSR,  32'h00000000);
+    apb_write_0(ADDR_BRPR, 32'h00000000);
+    apb_write_1(ADDR_BRPR, 32'h00000000);
+    apb_write_0(ADDR_BTR,  32'h00000155);
+    apb_write_1(ADDR_BTR,  32'h00000155);
+    apb_write_0(ADDR_SRR,  32'h00000002);
+    apb_write_1(ADDR_SRR,  32'h00000002);
+    #5000;
+
+    $display("[%0t ns] Phase 2: Simultaneous TX (Node 0 ID=0x100 vs Node 1 ID=0x101)...", $time);
+    fork
+      begin
+        apb_write_0(ADDR_TX_ID,  32'h20000000); // ID: 0x100 (higher priority)
+        apb_write_0(ADDR_TX_DLC, 32'h10000000); // DLC: 1 byte
+        apb_write_0(ADDR_TX_DW1, 32'h000000AA); // Payload: 0xAA
+        apb_write_0(ADDR_TX_DW2, 32'h00000000); // Trigger
+      end
+      begin
+        apb_write_1(ADDR_TX_ID,  32'h20200000); // ID: 0x101 (loses arbitration)
+        apb_write_1(ADDR_TX_DLC, 32'h10000000); // DLC: 1 byte
+        apb_write_1(ADDR_TX_DW1, 32'h000000BB); // Payload: 0xBB
+        apb_write_1(ADDR_TX_DW2, 32'h00000000); // Trigger
+      end
+    join
+
+    begin : phase2_check
+      reg n1_arblst;
+      reg n1_rx_winner;
+      reg n0_tx_done;
+      integer cyc;
+      n1_arblst    = 1'b0;
+      n1_rx_winner = 1'b0;
+      n0_tx_done   = 1'b0;
+
+      for (cyc = 0; cyc < 1000000; cyc = cyc + 1) begin
+        @(posedge can_clk);
+        if (can_node1.u_can_ch0.u_tx_path_core.u_bsp.tx_arblst_pulse) begin
+          n1_arblst = 1'b1;
+          if (can_node1.u_can_ch0.u_tx_path_core.u_bsp.rx_state == 5'd0)
+            $fatal(1, "[%0t ns] Node 1 rx_state reset to RX_IDLE on arbitration loss!", $time);
+        end
+        if (can_node1.u_can_ch0.u_tx_path_core.u_bsp.rx_ok_pulse && !n1_rx_winner) begin
+          if (can_node1.u_can_ch0.u_tx_path_core.u_bsp.rx_frame_idr  === 32'h20000000 &&
+              can_node1.u_can_ch0.u_tx_path_core.u_bsp.rx_frame_dw1r === 32'hAA000000) begin
+            n1_rx_winner = 1'b1;
+          end else begin
+            $fatal(1, "[%0t ns] Node 1 received wrong winning frame: IDR=%08h DW1=%08h",
+                   $time, can_node1.u_can_ch0.u_tx_path_core.u_bsp.rx_frame_idr,
+                   can_node1.u_can_ch0.u_tx_path_core.u_bsp.rx_frame_dw1r);
+          end
+        end
+        if (can_node0.u_can_ch0.u_tx_path_core.u_bsp.tx_success_pulse) begin
+          n0_tx_done = 1'b1;
+        end
+        if (n1_arblst && n1_rx_winner && n0_tx_done)
+          cyc = 1000000;
+      end
+
+      if (!n1_arblst || !n1_rx_winner || !n0_tx_done) begin
+        $fatal(1, "[%0t ns] Phase 2 FAILED: arblst=%b n1_rx=%b n0_tx=%b",
+               $time, n1_arblst, n1_rx_winner, n0_tx_done);
+      end
+      $display("  -> Arbitration Loss & Winning-Frame RX Verified!");
+    end
+
+    //-------------------------------------------------------------
+    // Phase 3: Corrupt a received EOF bit and verify receiver error flag
+    //-------------------------------------------------------------
+    reset_rtl = 1'b0;
+    #500;
+    reset_rtl = 1'b1;
+    #200;
+    apb_write_0(ADDR_MSR,  32'h00000000);
+    apb_write_1(ADDR_MSR,  32'h00000000);
+    apb_write_0(ADDR_BRPR, 32'h00000000);
+    apb_write_1(ADDR_BRPR, 32'h00000000);
+    apb_write_0(ADDR_BTR,  32'h00000155);
+    apb_write_1(ADDR_BTR,  32'h00000155);
+    apb_write_0(ADDR_SRR,  32'h00000002);
+    apb_write_1(ADDR_SRR,  32'h00000002);
+    #5000;
+
+    $display("[%0t ns] Phase 3: Corrupting a received frame's EOF...", $time);
+    apb_write_0(ADDR_TX_ID,  32'h24600000);
+    apb_write_0(ADDR_TX_DLC, 32'h10000000);
+    apb_write_0(ADDR_TX_DW1, 32'h0000005A);
+    apb_write_0(ADDR_TX_DW2, 32'h00000000);
+
+    fork : eof_alignment_wait
+      begin
+        wait (can_node0.u_can_ch0.u_tx_path_core.u_bsp.state == 5'd14 &&
+              can_node1.u_can_ch0.u_tx_path_core.u_bsp.rx_state == 5'd14);
+      end
+      begin
+        #100000;
+        $fatal(1, "[%0t ns] Timeout aligning malformed EOF injection", $time);
+      end
+    join_any
+    disable eof_alignment_wait;
+
+    @(negedge can_clk);
+    force can_bus_level = 1'b0;
+    fork : malformed_error_wait
+      begin
+        wait (can_node1.u_can_ch0.u_tx_path_core.u_bsp.rx_error_pulse === 1'b1);
+      end
+      begin
+        #10000;
+        $fatal(1, "[%0t ns] Timeout waiting for receiver error detection", $time);
+      end
+    join_any
+    disable malformed_error_wait;
+    release can_bus_level;
+
+    begin : malformed_frame_check
+      reg rx_error_seen;
+      reg receiver_flag_seen;
+      reg rec_increment_seen;
+      integer cyc;
+      rx_error_seen = 1'b0;
+      receiver_flag_seen = 1'b0;
+      rec_increment_seen = 1'b0;
+
+      for (cyc = 0; cyc < 1000; cyc = cyc + 1) begin
+        @(posedge can_clk);
+        if (can_node1.u_can_ch0.u_tx_path_core.u_bsp.rx_error_pulse) begin
+          rx_error_seen = 1'b1;
+        end
+        if (can_node1.u_can_ch0.eml_rec == 8'd1)
+          rec_increment_seen = 1'b1;
+        if (can_node1.u_can_ch0.u_tx_path_core.u_bsp.rx_frame_valid)
+          $fatal(1, "[%0t ns] Corrupted frame was delivered", $time);
+        if (can_tx_1 === 1'b0 &&
+            can_node1.u_can_ch0.u_tx_path_core.u_bsp.state == 5'd16)
+          receiver_flag_seen = 1'b1;
+        if (rx_error_seen && receiver_flag_seen && rec_increment_seen)
+          cyc = 1000;
+      end
+
+      if (!rx_error_seen || !receiver_flag_seen || !rec_increment_seen)
+        $fatal(1, "[%0t ns] Receiver error handling incomplete: error=%b flag=%b REC=%b",
+               $time, rx_error_seen, receiver_flag_seen, rec_increment_seen);
+      $display("  -> CRC/form detection, REC increment, error flag, and frame rejection verified!");
+    end
+
+    //-------------------------------------------------------------
+    // Phase 4: Corrupt a transmitted dominant identifier bit
+    //-------------------------------------------------------------
+    reset_rtl = 1'b0;
+    #500;
+    reset_rtl = 1'b1;
+    #200;
+    apb_write_0(ADDR_MSR,  32'h00000000);
+    apb_write_1(ADDR_MSR,  32'h00000000);
+    apb_write_0(ADDR_BRPR, 32'h00000000);
+    apb_write_1(ADDR_BRPR, 32'h00000000);
+    apb_write_0(ADDR_BTR,  32'h00000155);
+    apb_write_1(ADDR_BTR,  32'h00000155);
+    apb_write_0(ADDR_SRR,  32'h00000002);
+    apb_write_1(ADDR_SRR,  32'h00000002);
+    #5000;
+
+    $display("[%0t ns] Phase 4: Forcing a TX bit error and checking retry...", $time);
+    apb_write_0(ADDR_TX_ID,  32'h00000000);
+    apb_write_0(ADDR_TX_DLC, 32'h10000000);
+    apb_write_0(ADDR_TX_DW1, 32'h00000000);
+    apb_write_0(ADDR_TX_DW2, 32'h00000000);
+
+    begin : tx_fault_test
+      reg tx_error_seen;
+      reg tx_flag_seen;
+      reg tx_tec_seen;
+      reg rx_error_seen;
+      reg rx_flag_seen;
+      reg rx_rec_seen;
+      reg retry_received;
+      reg tx_done;
+      integer cyc;
+
+      tx_error_seen = 1'b0;
+      tx_flag_seen = 1'b0;
+      tx_tec_seen = 1'b0;
+      rx_error_seen = 1'b0;
+      rx_flag_seen = 1'b0;
+      rx_rec_seen = 1'b0;
+      retry_received = 1'b0;
+      tx_done = 1'b0;
+
+      fork : inject_and_monitor
+        begin : inject_fault
+          wait (can_node0.u_can_ch0.u_tx_path_core.u_bsp.tx_active &&
+                can_node0.u_can_ch0.u_tx_path_core.u_bsp.state == 5'd2 &&
+                can_tx_0 === 1'b0);
+          @(negedge can_clk);
+          force can_bus_level = 1'b1;
+          fork : injected_bit_error_wait
+            begin
+              wait (can_node0.u_can_ch0.u_tx_path_core.u_bsp.tx_error_pulse === 1'b1);
+            end
+            begin
+              #100000;
+              $fatal(1, "[%0t ns] Timed out waiting for injected TX bit-error detection", $time);
+            end
+          join_any
+          disable injected_bit_error_wait;
+          release can_bus_level;
+        end
+
+        begin : monitor_fault_response
+          for (cyc = 0; cyc < 10000; cyc = cyc + 1) begin
+            @(posedge can_clk);
+            if (can_node0.u_can_ch0.u_tx_path_core.u_bsp.tx_error_pulse)
+              tx_error_seen = 1'b1;
+            if (can_node0.u_can_ch0.u_tx_path_core.u_bsp.state == 5'd16 &&
+                can_tx_0 === 1'b0)
+              tx_flag_seen = 1'b1;
+            if (can_node0.u_can_ch0.u_eml.tec >= 8'd8)
+              tx_tec_seen = 1'b1;
+            if (can_node1.u_can_ch0.u_tx_path_core.u_bsp.rx_error_pulse)
+              rx_error_seen = 1'b1;
+            if (can_node1.u_can_ch0.u_tx_path_core.u_bsp.state == 5'd16 &&
+                can_tx_1 === 1'b0)
+              rx_flag_seen = 1'b1;
+            if (can_node1.u_can_ch0.eml_rec >= 8'd1)
+              rx_rec_seen = 1'b1;
+            if (tx_error_seen && tx_flag_seen && tx_tec_seen &&
+                rx_error_seen && rx_flag_seen && rx_rec_seen)
+              cyc = 10000;
+          end
+        end
+      join
+
+      if (!tx_error_seen || !tx_flag_seen || !tx_tec_seen ||
+          !rx_error_seen || !rx_flag_seen || !rx_rec_seen)
+        $fatal(1, "[%0t ns] TX fault response incomplete: txerr=%b txflag=%b TEC=%b rxerr=%b rxflag=%b REC=%b",
+               $time, tx_error_seen, tx_flag_seen, tx_tec_seen,
+               rx_error_seen, rx_flag_seen, rx_rec_seen);
+
+      for (cyc = 0; cyc < 10000; cyc = cyc + 1) begin
+        @(posedge can_clk);
+        if (can_node1.u_can_ch0.u_tx_path_core.u_bsp.rx_frame_valid) begin
+          if (can_node1.u_can_ch0.u_tx_path_core.u_bsp.rx_frame_idr !== 32'h00000000 ||
+              can_node1.u_can_ch0.u_tx_path_core.u_bsp.rx_frame_dlcr !== 32'h10000000 ||
+              can_node1.u_can_ch0.u_tx_path_core.u_bsp.rx_frame_dw1r !== 32'h00000000)
+            $fatal(1, "[%0t ns] Receiver accepted corrupted data instead of the retransmission",
+                   $time);
+          retry_received = 1'b1;
+        end
+        if (can_node0.u_can_ch0.u_tx_path_core.u_bsp.tx_success_pulse)
+          tx_done = 1'b1;
+        if (retry_received && tx_done)
+          cyc = 10000;
+      end
+      if (!retry_received || !tx_done)
+        $fatal(1, "[%0t ns] Retry missing: rx=%b txdone=%b n0_state=%0d n0_rx=%0d active=%b busy=%b avail=%b idle=%b ifs=%0d n0TEC=%0d n1_state=%0d n1_rx=%0d n1REC=%0d",
+               $time, retry_received, tx_done,
+               can_node0.u_can_ch0.u_tx_path_core.u_bsp.state,
+               can_node0.u_can_ch0.u_tx_path_core.u_bsp.rx_state,
+               can_node0.u_can_ch0.u_tx_path_core.u_bsp.tx_active,
+               can_node0.u_can_ch0.u_tx_path_core.u_bsp.tx_busy,
+               can_node0.u_can_ch0.tx_frame_avail,
+               can_node0.u_can_ch0.u_tx_path_core.u_bsp.bus_idle,
+               can_node0.u_can_ch0.u_tx_path_core.u_bsp.rx_ifs_cnt,
+               can_node0.u_can_ch0.eml_tec,
+               can_node1.u_can_ch0.u_tx_path_core.u_bsp.state,
+               can_node1.u_can_ch0.u_tx_path_core.u_bsp.rx_state,
+               can_node1.u_can_ch0.eml_rec);
+      @(negedge can_clk);
+      if (can_node0.u_can_ch0.u_eml.tec !== 8'd7)
+        $fatal(1, "[%0t ns] TEC did not increment for the bit error and decrement on retry success: %0d",
+               $time, can_node0.u_can_ch0.u_eml.tec);
+      if (can_node1.u_can_ch0.eml_rec !== 8'd0)
+        $fatal(1, "[%0t ns] REC did not decrement after successful retry reception: %0d",
+               $time, can_node1.u_can_ch0.eml_rec);
+      $display("  -> TX error flag, TEC update, RX error response, and valid retry verified!");
+    end
+
     $display("\n=======================================================");
     $display("   DUAL CORE PHYSICAL BUS VERIFICATION PASSED!         ");
     $display("=======================================================\n");

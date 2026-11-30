@@ -42,7 +42,7 @@ module tx_fifo #(
         tx_wr_data
     };
 
-    // Instantiate dual-clock asynchronous CAN FIFO
+    // Dual-clock asynchronous CAN FIFO
     can_fifo #(
         .DATA_WIDTH(DATA_WIDTH),
         .ADDR_WIDTH(ADDR_WIDTH)

@@ -7,6 +7,6 @@ module crc_check (
     output wire        crc_error
 );
 
-    assign crc_error = check_en && (calculated_crc != received_crc);
+    assign crc_error = (check_en && (calculated_crc != received_crc));
 
 endmodule

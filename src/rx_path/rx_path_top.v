@@ -3,7 +3,7 @@
 module rx_path_top #(
     parameter FIFO_ADDR_WIDTH = 4
 ) (
-    // Host / APB Clock Domain
+    // APB Clock Domain
     input  wire        pclk,
     input  wire        presetn,
     input  wire        rx_pop,

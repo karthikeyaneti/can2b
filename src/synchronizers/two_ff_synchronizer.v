@@ -39,4 +39,5 @@ module two_ff_synchronizer #(
     endgenerate
 
     assign sync_out = S2;
+
 endmodule

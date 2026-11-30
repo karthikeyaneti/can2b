@@ -157,8 +157,9 @@ module tb_two_can_cores;
 
         if (errors == 0)
             $display("TWO CAN CORE TEST PASSED");
-        else
-            $display("TWO CAN CORE TEST FAILED: %0d errors", errors);
+        else begin
+            $fatal(1, "TWO CAN CORE TEST FAILED: %0d errors", errors);
+        end
         $finish;
     end
 
