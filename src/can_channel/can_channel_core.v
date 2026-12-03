@@ -401,6 +401,7 @@ module can_channel_core #(
         .tx_hpb_full     (1'b0),
         .rx_not_empty    (rx_not_empty),
         .rx_fifo_full    (sync_rx_fifo_full),
+        .rx_overflow     (sync_rx_oflw),
         .rx_underflow    (rx_underflow),
         .rx_ok           (sync_rx_ok),
         .tx_ok           (sync_tx_ok),

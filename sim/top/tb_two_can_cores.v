@@ -34,6 +34,11 @@ module tb_two_can_cores;
     integer errors;
     integer timeout;
     reg [31:0] rx_id;
+    integer node0_rx_count = 0;
+    integer node1_rx_count = 0;
+    integer node0_tx_ok_count = 0;
+    integer node1_tx_ok_count = 0;
+    integer node0_early_start_count = 0;
 
     can_top node0 (
         .s_apb_pclk(pclk), .s_apb_presetn(presetn),
@@ -55,6 +60,20 @@ module tb_two_can_cores;
 
     always #5 pclk = ~pclk;
     always #6.25 can_clk = ~can_clk;
+
+    always @(posedge can_clk) begin
+        if (node0.u_can_ch0.u_tx_path_core.u_bsp.rx_frame_valid)
+            node0_rx_count = node0_rx_count + 1;
+        if (node1.u_can_ch0.u_tx_path_core.u_bsp.rx_frame_valid)
+            node1_rx_count = node1_rx_count + 1;
+        if (node0.u_can_ch0.u_tx_path_core.u_bsp.tx_success_pulse)
+            node0_tx_ok_count = node0_tx_ok_count + 1;
+        if (node1.u_can_ch0.u_tx_path_core.u_bsp.tx_success_pulse)
+            node1_tx_ok_count = node1_tx_ok_count + 1;
+        if (node0.u_can_ch0.u_tx_path_core.u_bsp.tx_start_of_frame &&
+            !node0.u_can_ch0.u_tx_path_core.u_bsp.bus_integrated)
+            node0_early_start_count = node0_early_start_count + 1;
+    end
 
     task automatic apb_write0;
         input [11:0] addr;
@@ -97,6 +116,19 @@ module tb_two_can_cores;
         end
     endtask
 
+    task automatic queue1;
+        input [31:0] idr;
+        input [31:0] dlcr;
+        input [31:0] dw1;
+        input [31:0] dw2;
+        begin
+            apb_write1(ADDR_TX_ID, idr);
+            apb_write1(ADDR_TX_DLC, dlcr);
+            apb_write1(ADDR_TX_DW1, dw1);
+            apb_write1(ADDR_TX_DW2, dw2);
+        end
+    endtask
+
     initial begin
         #1_000_000;
         $display("[TB ERROR] Simulation watchdog expired at %0t", $time);
@@ -132,11 +164,10 @@ module tb_two_can_cores;
         apb_write0(ADDR_BTR, 32'h00000155);
         apb_write1(ADDR_BTR, 32'h00000155);
         apb_write1(ADDR_IER, 32'h00000010);
+        // Queue before enable to verify bus integration blocks early TX.
+        queue0(32'h24600000, 32'h10000000, 32'h5A000000, 32'h0);
         apb_write0(ADDR_SRR, 32'h2);
         apb_write1(ADDR_SRR, 32'h2);
-
-        // Standard ID 0x123, one data byte 0x5A.
-        queue0(32'h24600000, 32'h10000000, 32'h5A000000, 32'h0);
 
         timeout = 0;
         while (!irq1 && timeout < 10000) begin
@@ -153,6 +184,27 @@ module tb_two_can_cores;
                 $display("[TB ERROR] RX ID mismatch: got %h", rx_id);
                 errors = errors + 1;
             end
+        end
+
+        queue0(32'h24600000, 32'h10000000, 32'hA5000000, 32'h0);
+        queue1(32'h64200000, 32'h10000000, 32'h5A000000, 32'h0);
+
+        timeout = 0;
+        while ((node1_rx_count < 2 || node0_rx_count < 1 ||
+                node0_tx_ok_count < 2 || node1_tx_ok_count < 1) &&
+               timeout < 50000) begin
+            @(posedge can_clk);
+            timeout = timeout + 1;
+        end
+
+        if (node1_rx_count < 2 || node0_rx_count < 1 ||
+            node0_tx_ok_count < 2 || node1_tx_ok_count < 1 ||
+            node0_early_start_count != 0 ||
+            !node0.u_can_ch0.u_tx_path_core.u_bsp.bus_integrated) begin
+            $display("[TB ERROR] Back-to-back RX / receive-then-transmit timed out: n1_rx=%0d n0_rx=%0d n0_txok=%0d n1_txok=%0d",
+                     node1_rx_count, node0_rx_count, node0_tx_ok_count,
+                     node1_tx_ok_count);
+            errors = errors + 1;
         end
 
         if (errors == 0)

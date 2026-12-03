@@ -1,8 +1,10 @@
 # can2b CAN Controller
 
-`can2b` is a synthesizable Verilog CAN 2.0B controller with an APB4
+`can2b` is a synthesizable digital Verilog CAN 2.0B controller with an APB4
 programming interface. The current top level implements one CAN channel and
-uses separate APB and CAN engine clock domains.
+uses separate APB and CAN engine clock domains. This project covers the
+controller logic only; the transceiver and electrical CAN layer are out of
+scope. The implementation is not a standards certification.
 
 ## Overview
 
@@ -12,14 +14,17 @@ The two clock domains are:
 - `can_clk`: CAN bit timing, protocol, error management, and CAN-side FIFO
   interfaces.
 
-The external pins are intended for a physical CAN transceiver. `can_rx` is the
-transceiver receive output; `can_tx` is the controller transmit logic output.
+`can_rx` and `can_tx` are logic-level serial signals. A system may connect
+them to a CAN transceiver, but the transceiver, bus wiring, termination, and
+electrical behavior are not implemented or verified here.
 
 Implemented functionality includes standard and extended CAN identifiers,
 RTR frames, programmable bit timing, TX/RX asynchronous FIFOs, bit
 stuffing/de-stuffing, CRC, arbitration, acceptance filtering, error counters,
-interrupts, normal mode, and internal loopback. The register layout follows
-the Xilinx DS791-style offsets used by `sw/can_controller.h`.
+interrupts, normal mode, and internal loopback. Error-active, error-passive,
+and bus-off handling are implemented. Overload frames and sleep/wakeup are
+not implemented. The register layout follows the Xilinx DS791-style offsets
+used by `sw/can_controller.h`.
 
 ## Top-Level Interface
 
@@ -35,11 +40,11 @@ the Xilinx DS791-style offsets used by `sw/can_controller.h`.
 | `s_apb_pstrb` | 4 | APB byte strobes. |
 | `s_apb_pprot` | 3 | APB protection attributes; accepted but not interpreted. |
 | `s_apb_prdata` | 32 | APB read data. |
-| `s_apb_pready` | 1 | Asserted during a selected access phase; no wait states. |
+| `s_apb_pready` | 1 | Asserted in ACCESS except while an ECR/SR status snapshot is pending. |
 | `s_apb_pslverr` | 1 | Invalid or illegal register access indication. |
-| `can_rx` | 1 | Asynchronous serial input from the transceiver. |
-| `can_tx` | 1 | Serial output to the transceiver. |
-| `can_irq` | 1 | Interrupt request, equal to `ISR & IER` reduction. |
+| `can_rx` | 1 | Asynchronous logic-level serial input; synchronized in the CAN domain. |
+| `can_tx` | 1 | Logic-level serial output from the controller. |
+| `can_irq` | 1 | APB-domain interrupt request, equal to the reduction of `ISR & IER`. |
 
 ## Register Map
 
@@ -52,21 +57,21 @@ offset,name,access,reset,description
 0x000,SRR,RW,0x00000000,"SRST bit 0 is software reset; CEN bit 1 enables CAN"
 0x004,MSR,RW,0x00000000,"SLEEP bit 0 and LBACK bit 1; writable only while CEN=0"
 0x008,BRPR,RW,0x00000000,"BRP[7:0]; TQ period is (BRP+1) can_clk cycles"
-0x00C,BTR,RW,0x00000145,"TSEG1[3:0], TSEG2[6:4], SJW[8:7], encoded as actual TQ count minus one"
-0x010,ECR,RO,0x00000000,"REC[15:8] and TEC[7:0]"
-0x014,ESR,RW1C,0x00000000,"ACKER[31], BERR[30], STER[29], FMER[28], CRCER[27]"
-0x018,SR,RO,0x00000000,"Mode, bus, error-state, FIFO, and acceptance-filter status"
-0x01C,ISR,RO,0x00000000,"Interrupt status latches"
+0x00C,BTR,RW,0x000000A5,"TSEG1[3:0], TSEG2[6:4], SJW[8:7], encoded as actual TQ count minus one"
+0x010,ECR,RO,0x00000000,"TEC[7:0] and REC[15:8], captured together with ESTAT for ECR/SR reads"
+0x014,ESR,RW1C,0x00000000,"ACKER[31], BERR[30], STER[29], FMER[28], CRCER[27]; flags also mirrored in [4:0]"
+0x018,SR,RO,status-dependent,"Live controller status; TEC, REC and ESTAT fields come from a coherent snapshot"
+0x01C,ISR,RO,0x00000000,"Interrupt status latches; event bits [31:20] are mirrored in [11:0]"
 0x020,IER,RW,0x00000000,"Interrupt enable mask"
 0x024,ICR,W1C,0x00000000,"Write one to clear corresponding ISR bits"
 0x030,TX_ID,WO,0x00000000,"ID[31:21], IDE[19], extended ID[18:1], RTR[0]"
-0x034,TX_DLC,WO,0x00000000,"TX DLC, normally in [31:28]"
+0x034,TX_DLC,WO,0x00000000,"TX DLC in [31:28], or [3:0] when [31:28] is zero; values above 8 cause PSLVERR"
 0x038,TX_DW1,WO,0x00000000,"TX data bytes 0-3"
 0x03C,TX_DW2,WO,0x00000000,"TX data bytes 4-7; write triggers TX FIFO push"
-0x040,TXHPB_ID,WO,0x00000000,"TX high-priority-buffer identifier/control"
-0x044,TXHPB_DLC,WO,0x00000000,"TX high-priority-buffer DLC"
-0x048,TXHPB_DW1,WO,0x00000000,"TX high-priority-buffer data bytes 0-3"
-0x04C,TXHPB_DW2,WO,0x00000000,"TX high-priority-buffer data bytes 4-7; requests HPB push"
+0x040,TXHPB_ID,WO,0x00000000,"Unused high-priority-buffer staging; no HPB storage or priority path is connected"
+0x044,TXHPB_DLC,WO,0x00000000,"Unused high-priority-buffer staging"
+0x048,TXHPB_DW1,WO,0x00000000,"Unused high-priority-buffer staging"
+0x04C,TXHPB_DW2,WO,0x00000000,"Unused high-priority-buffer staging; HPB full is tied inactive"
 0x050,RX_ID,RO,0x00000000,"RX identifier/control at FIFO head"
 0x054,RX_DLC,RO,0x00000000,"RX DLC in [31:28]"
 0x058,RX_DW1,RO,0x00000000,"RX data bytes 0-3"
@@ -83,9 +88,23 @@ offset,name,access,reset,description
 ```
 
 Standard IDs use `IDR[31:21]`; extended IDs use `IDR[31:21]` for bits
-28:18, `IDR[19]=IDE`, and `IDR[18:1]` for bits 17:0. Data words use DS791
-big-endian byte presentation. Configure timing while `CEN=0`. ISR event bits
-are 31:20 in DS791 positions; the RTL also mirrors events in bits 0:11.
+28:18, `IDR[19]=IDE`, and `IDR[18:1]` for bits 17:0. TX data words are
+byte-swapped at the register boundary; use the register-file/testbench
+convention when packing payload bytes. Configure timing while `CEN=0`.
+TSEG1, TSEG2, and SJW encode actual TQ counts minus one. The BTR reset value
+is `0xA5` (TSEG1=5, TSEG2=2, SJW=1).
+
+ECR and SR reads wait for a CAN-domain snapshot of TEC, REC, and ESTAT; the
+other SR fields are live APB-domain status values. `SR[31:20]` contains
+CONFIG, LBACK, SLEEP, NORMAL, BIDLE, BBSY, ERRWRN, ESTAT, TXHPB-full,
+TXFLL, and ACFBSY; `[19:12]` are zero and `[11:0]` mirror the low status
+fields. ISR event bits `[31:20]` mirror to `[11:0]`. ESR flags `[31:27]`
+mirror to `[4:0]`.
+
+PSTRB handling is register-specific; do not assume every register supports
+uniform byte writes. `s_apb_pprot` is accepted but ignored. A write to TX_DW2
+requests a FIFO push even when the TX FIFO is full; in that case the FIFO
+rejects the entry and reports full status rather than stalling APB.
 
 ## RTL Files and Compile Order
 
@@ -131,7 +150,7 @@ No RTL define is required. The default Makefile uses Icarus Verilog with
 | `can_reg_file` | `ADDR_WIDTH` | 12 | Positive; at least 12 for this map | Register address width. |
 | `can_reg_file` | `DATA_WIDTH` | 32 | 32 for current ports | Register data width. |
 | `can_fifo` | `DATA_WIDTH` | 128 | Positive; wrappers assume 128 | FIFO payload width. |
-| `can_fifo` | `ADDR_WIDTH` | 4 | Integer >= 2; depth is `2**ADDR_WIDTH` | FIFO storage depth and Gray pointer width. |
+| `can_fifo` | `ADDR_WIDTH` | 4 | Integer >= 2; depth is `2**ADDR_WIDTH` | Generic FIFO storage depth and Gray pointer width. |
 | `rx_fifo` | `ADDR_WIDTH` | 4 | Integer >= 2 | RX FIFO depth; payload remains 128 bits. |
 | `rx_path_top` | `FIFO_ADDR_WIDTH` | 4 | Integer >= 2 | RX FIFO pointer/depth selection. |
 | `tx_fifo` | `ADDR_WIDTH` | 4 | Integer >= 2 | TX FIFO depth; payload remains 128 bits. |
@@ -139,18 +158,20 @@ No RTL define is required. The default Makefile uses Icarus Verilog with
 | `two_ff_synchronizer` | `WIDTH` | 1 | Positive integer | Number of synchronized bits. |
 | `two_ff_synchronizer` | `INIT_VALUE` | all ones | Exactly `WIDTH` bits | Reset value of both synchronizer stages. |
 
-The top-level fixes both channel FIFO depths at four. Timing fields are not
+The top-level fixes both channel FIFO depths at four and passes address width
+2 to the TX and RX FIFO paths; generic FIFO defaults do not change this
+integration setting. Timing fields are not
 parameters: BRP is 0-255, TSEG1 is 0-15 (1-16 TQ), TSEG2 is 0-7 (1-8 TQ), and
 SJW is 0-3 (1-4 TQ). SJW is clamped to the configured phase segments.
 
 ## Clock and Reset Requirements
 
-The RTL does not enforce a clock frequency range or APB-to-CAN frequency
-ratio. The domains are intentionally asynchronous; any positive frequencies
-are structurally supported subject to FIFO throughput, pulse event rate, CAN
-timing, and implementation timing closure. The checked-in collateral uses
-100 MHz APB and representative 20 MHz CAN values. The XDC expects the actual
-`can_clk` constraint to come from the Clocking Wizard.
+The RTL does not specify a guaranteed clock-frequency range or APB-to-CAN
+frequency ratio. The domains are intentionally asynchronous; integrations
+must meet FIFO throughput, pulse-event capture, CAN timing, and implementation
+timing requirements. The checked-in collateral uses 100 MHz APB and
+representative 20 MHz CAN values. The XDC expects the actual `can_clk`
+constraint to come from the Clocking Wizard.
 
 ```text
 TQ = (BRP + 1) / f_can_clk
@@ -171,6 +192,8 @@ Reset sequencing:
    toggle pulse synchronizer.
 5. Set `SRR[1]` only after configuration is stable. Timing writes while CEN is
    set are rejected with `pslverr`.
+6. In normal mode, transmission is held until 11 consecutive recessive bit
+   samples have been observed on the bus; internal loopback bypasses this wait.
 
 ## CDC Inventory
 
@@ -186,15 +209,18 @@ Reset sequencing:
 | RX success/overflow | CAN -> APB | `pulse_synchronizer` per event |
 | ACKER/BERR/STER/FMER/CRCER | CAN -> APB | `pulse_synchronizer` per event |
 | Busy, bus idle, bus off, error warning, RX full | CAN -> APB | One-bit `two_ff_synchronizer` per status |
-| ESTAT | CAN -> APB | 2-bit `two_ff_synchronizer` |
-| TEC and REC | CAN -> APB | 8-bit `two_ff_synchronizer` each; not atomic snapshots |
-| `can_rx` | transceiver -> CAN | Two-flop synchronizer in `can_btl_top` |
+| TEC, REC, ESTAT snapshot | CAN -> APB; request/acknowledge returns APB -> CAN | Four-phase bundled-data handshake; ECR/SR reads wait for the captured tuple |
+| `can_rx` | external input -> CAN | Two-flop synchronizer in `can_btl_top` |
 | Timing/mode configuration | APB -> CAN | Quasi-static direct signals; written only in config mode |
 
 Synchronizer flops carry `ASYNC_REG` attributes. `cons/can_top.xdc` and
 `cons/can_top.sgdc` describe first-stage false paths and Gray-pointer CDC
 paths. Pulse synchronizers do not queue multiple events; source event rate
-must be low enough that destination observations cannot collapse.
+must be low enough that destination observations cannot collapse. The
+TEC/REC/ESTAT tuple is captured atomically for ECR/SR reads; other status
+signals in SR cross independently and are not part of that snapshot.
+Keep `can_clk` running during ECR/SR APB reads; otherwise the snapshot
+handshake cannot complete and PREADY remains low.
 
 ## Build and Simulation
 
@@ -203,6 +229,7 @@ make
 make compile
 make run
 make TOP=tb_can_regfile TB=sim/can_reg_file/tb_can_regfile.v
+make TOP=tb_busoff_idle_recovery TB=sim/top/tb_busoff_idle_recovery.v
 make wave
 make clean
 ```
@@ -217,14 +244,26 @@ Testbenches are under `sim/`; generated VVP/VCD files are under `build/`.
   priority path is connected; `tx_hpb_full` is tied low.
 - Sleep entry, wakeup detection, and their interrupts are tied inactive in the
   current integration.
+- CAN overload-frame detection and generation are not implemented.
 - `acfb_busy` is tied inactive; acceptance filtering is combinational.
-- APB has no wait states and TX writes have no backpressure response beyond
-  status reporting.
-- TEC/REC/ESTAT crossings are level sampled and may be transiently skewed.
+- APB inserts wait states only for ECR/SR status snapshots. TX writes are not
+  backpressured when the TX FIFO is full; the write is rejected by the FIFO
+  and full status is reported.
+- TEC, REC, and ESTAT are captured together for ECR/SR reads. Other status
+  fields in SR are sampled through their own synchronizers and are not
+  guaranteed to represent the exact same CAN-clock cycle.
 - FIFO memory is a register array; target-specific RAM inference/collision
   behavior is not guaranteed.
 - CAN-FD, bit-rate switching, payloads above eight bytes, timestamps, DMA,
   and bus monitoring are intentionally not implemented.
+- TX rejects DLC values above 8. RX preserves a received DLC above 8 but caps
+  payload capture at eight bytes; RX does not enforce the SRR/reserved-bit
+  values.
+- Bus-off begins at internal TEC 256 while the exposed 8-bit TEC saturates at
+  255. Recovery requires 128 occurrences of 11 consecutive recessive bits;
+  recovery behavior should still be verified in the target integration.
+- The digital `can_rx`/`can_tx` interface does not implement or verify a CAN
+  transceiver, differential signaling, bus termination, or electrical limits.
 - Timing collateral contains representative clock assumptions; integrators
   must provide actual board and Clocking Wizard constraints.
 
@@ -243,16 +282,17 @@ Testbenches are under `sim/`; generated VVP/VCD files are under `build/`.
 4. **FIFO CDC:** vary unrelated clock frequency and phase, fill/drain at the
    same time, reset one side, test full/empty edges, and prove no duplicate or
    lost frame at pointer wrap.
-5. **APB semantics:** test setup/access phases, byte strobes, invalid offsets,
-   read-only writes, timing writes while enabled, W1C races, TX push ordering,
-   and RX pop exactly on `RX_DW2` reads.
+5. **APB semantics:** test setup/access phases, ECR/SR snapshot wait states,
+   register-specific byte-strobe behavior, invalid offsets, read-only writes,
+   timing writes while enabled, W1C races, TX push ordering, and RX pop exactly
+   on `RX_DW2` reads.
 6. **Event delivery:** generate back-to-back TX/RX/error events and verify
    pulse delivery, ISR latching, masking, clearing, and no spurious repeats.
 7. **Reset:** assert/release either reset independently, vary clock start order,
    reset during traffic, and check no stale FIFO pointer, toggle, status, or
    CAN output survives.
 8. **Loopback and CDC sign-off:** verify loopback keeps `can_tx` recessive,
-   normal mode uses the physical input, and XDC/SGDC synchronizer selectors
+   normal mode uses the `can_rx` input, and XDC/SGDC synchronizer selectors
    still match after hierarchy changes.
 
 ## Repository Layout

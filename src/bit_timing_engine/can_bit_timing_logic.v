@@ -158,11 +158,9 @@ module can_bit_timing_logic (
         if (tq_tick) begin
             case (present_seg)
                 SEG_IDLE: begin
-                    if (!bus_idle) begin
-                        next_seg                = SEG_SYNC;
-                        next_tq_count           = 5'd0;
-                        next_sync_done_this_bit = 1'b0;
-                    end
+                    next_seg                = SEG_TSEG1;
+                    next_tq_count           = 5'd0;
+                    next_sync_done_this_bit = 1'b0;
                 end
 
                 SEG_SYNC: begin

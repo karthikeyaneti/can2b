@@ -434,6 +434,7 @@ module tb_can_bsp;
             repeat (3) @(posedge can_clk);
             if (u_bsp.rx_state !== 5'd0)
                 $fatal(1, "Test 5 setup failed: RX FSM is not idle after reset");
+            u_bsp.bus_integrated = 1'b1;
 
             // Wait until u_bsp is idle, then queue 0x555 (bit 10=1 -> loses to 0x2AA)
             @(posedge can_clk);
@@ -685,9 +686,9 @@ module tb_can_bsp;
         end
 
         //-------------------------------------------------------------
-        // Test 9: Reserved-bit and DLC validation
+        // Test 9: Reserved-bit, SRR, and DLC compatibility
         //-------------------------------------------------------------
-        $display("[TB] Test 9: Reserved-bit and DLC validation...");
+        $display("[TB] Test 9: Reserved-bit, SRR, and DLC compatibility...");
         @(negedge can_clk);
         u_bsp.rx_state = 5'd7;
         u_bsp.rx_bit_cnt = 6'd0;
@@ -698,24 +699,13 @@ module tb_can_bsp;
         force u_bsp.bit_tick = 1'b0;
         @(posedge can_clk);
         #1;
-        if (!rx_error_pulse || !err_fmer ||
-            !u_bsp.error_flag_start_pending || u_bsp.state === 5'd16) begin
-            $display("[TB ERROR] Recessive reserved bit was not rejected");
-            errors = errors + 1;
-        end
-        @(posedge can_clk);
-        #1;
-        if (rec !== 8'd2) begin
-            $display("[TB ERROR] Reserved-bit error did not increment REC: rec=%0d", rec);
+        if (rx_error_pulse || err_fmer || u_bsp.error_flag_start_pending ||
+            u_bsp.rx_state !== 5'd8) begin
+            $display("[TB ERROR] Recessive reserved bit was not tolerated");
             errors = errors + 1;
         end
         release u_bsp.destuffed_bit_valid;
         release u_bsp.destuffed_bit_out;
-        start_pending_error_flag();
-        if (u_bsp.state !== 5'd16) begin
-            $display("[TB ERROR] Reserved-bit error flag did not start at a bit boundary");
-            errors = errors + 1;
-        end
         release u_bsp.bit_tick;
         repeat (300) @(posedge can_clk);
 
@@ -731,25 +721,16 @@ module tb_can_bsp;
         force u_bsp.bit_tick = 1'b0;
         @(posedge can_clk);
         #1;
-        if (!rx_error_pulse || !u_bsp.error_flag_start_pending ||
-            u_bsp.state === 5'd16) begin
-            $display("[TB ERROR] DLC=9 frame was not rejected");
-            errors = errors + 1;
-        end
-        @(posedge can_clk);
-        #1;
-        if (rec !== 8'd3) begin
-            $display("[TB ERROR] Invalid-DLC error did not increment REC: rec=%0d", rec);
+        if (rx_error_pulse || err_fmer || u_bsp.error_flag_start_pending ||
+            u_bsp.rx_state !== 5'd9 || u_bsp.rx_eff_dlc !== 4'd8) begin
+            $display("[TB ERROR] DLC=9 was not accepted and clamped to 8 bytes");
             errors = errors + 1;
         end
         release u_bsp.destuffed_bit_valid;
         release u_bsp.destuffed_bit_out;
-        start_pending_error_flag();
-        if (u_bsp.state !== 5'd16) begin
-            $display("[TB ERROR] Invalid-DLC error flag did not start at a bit boundary");
-            errors = errors + 1;
-        end
         release u_bsp.bit_tick;
+        @(negedge can_clk);
+        u_bsp.rx_state = 5'd0;
         repeat (300) @(posedge can_clk);
 
         @(negedge can_clk);
@@ -763,31 +744,44 @@ module tb_can_bsp;
         force u_bsp.bit_tick = 1'b0;
         @(posedge can_clk);
         #1;
-        if (!rx_error_pulse || !err_fmer ||
-            !u_bsp.error_flag_start_pending || u_bsp.state === 5'd16) begin
-            $display("[TB ERROR] Recessive extended-frame SRR was not rejected");
-            errors = errors + 1;
-        end
-        @(posedge can_clk);
-        #1;
-        if (rec !== 8'd4) begin
-            $display("[TB ERROR] Extended-frame SRR error did not increment REC: rec=%0d", rec);
+        if (rx_error_pulse || err_fmer || u_bsp.error_flag_start_pending ||
+            u_bsp.rx_state !== 5'd5) begin
+            $display("[TB ERROR] Recessive extended-frame SRR was not tolerated");
             errors = errors + 1;
         end
         release u_bsp.destuffed_bit_valid;
         release u_bsp.destuffed_bit_out;
-        start_pending_error_flag();
-        if (u_bsp.state !== 5'd16) begin
-            $display("[TB ERROR] SRR error flag did not start at a bit boundary");
+        release u_bsp.bit_tick;
+        @(negedge can_clk);
+        u_bsp.rx_state = 5'd0;
+        repeat (300) @(posedge can_clk);
+
+        @(negedge can_clk);
+        u_bsp.rx_state = 5'd0;
+        u_bsp.rx_ifs_cnt = 2'd0;
+        u_bsp.rx_data_reg = 64'hDEADBEEF_01234567;
+        u_bsp.error_flag_start_pending = 1'b0;
+        force u_bsp.sample_point = 1'b1;
+        force u_bsp.sampled_bit = 1'b0;
+        force u_bsp.bit_tick = 1'b0;
+        @(posedge can_clk);
+        #1;
+        if (u_bsp.rx_data_reg !== 64'd0) begin
+            $display("[TB ERROR] RX data register was not cleared at frame start");
             errors = errors + 1;
         end
+        release u_bsp.sample_point;
+        release u_bsp.sampled_bit;
         release u_bsp.bit_tick;
+        @(negedge can_clk);
+        u_bsp.rx_state = 5'd0;
         repeat (300) @(posedge can_clk);
 
         //-------------------------------------------------------------
         // Test 10: Error detected on a bit boundary starts its flag immediately
         //-------------------------------------------------------------
         $display("[TB] Test 10: Same-cycle error and bit-boundary handling...");
+        rec_before = rec;
         @(negedge can_clk);
         u_bsp.rx_state = 5'd11;
         u_bsp.rx_error_counted = 1'b0;
@@ -812,7 +806,7 @@ module tb_can_bsp;
         release u_bsp.bit_tick;
         @(posedge can_clk);
         #1;
-        if (rec !== 8'd5) begin
+        if (rec !== (rec_before + 8'd1)) begin
             $display("[TB ERROR] Coincident receiver error did not increment REC: rec=%0d", rec);
             errors = errors + 1;
         end

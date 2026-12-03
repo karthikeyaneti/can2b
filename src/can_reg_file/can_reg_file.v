@@ -68,6 +68,7 @@ module can_reg_file #(
     input  wire        tx_hpb_full,
     input  wire        rx_not_empty,
     input  wire        rx_fifo_full,
+    input  wire        rx_overflow,
     input  wire        rx_underflow,
     input  wire        rx_ok,
     input  wire        tx_ok,
@@ -202,7 +203,7 @@ module can_reg_file #(
         | (tx_hpb_full        ? 32'h1000_0008 : 32'd0)
         | (rx_ok              ? 32'h0800_0010 : 32'd0)
         | (rx_underflow       ? 32'h0400_0020 : 32'd0)
-        | (rx_fifo_full       ? 32'h0200_0040 : 32'd0)
+        | (rx_overflow        ? 32'h0200_0040 : 32'd0)
         | (rx_not_empty       ? 32'h0100_0080 : 32'd0)
         | (error_status       ? 32'h0080_0100 : 32'd0)
         | (bus_off            ? 32'h0040_0200 : 32'd0)

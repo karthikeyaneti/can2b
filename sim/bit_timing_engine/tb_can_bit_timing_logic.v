@@ -19,6 +19,7 @@ module tb_can_bit_timing_logic;
     wire sample_point;
     wire sampled_bit;
     wire bit_tick;
+    integer idle_sample_count = 0;
 
     can_bit_timing_logic dut (
         .can_clk(can_clk),
@@ -41,6 +42,10 @@ module tb_can_bit_timing_logic;
     );
 
     always #5 can_clk = ~can_clk;
+
+    always @(posedge can_clk)
+        if (sample_point)
+            idle_sample_count = idle_sample_count + 1;
 
     task automatic pulse_tq;
         begin
@@ -183,6 +188,18 @@ module tb_can_bit_timing_logic;
         pulse_tq();
         if (resync_pulse || hard_sync_pulse)
             $fatal(1, "Dominant edge while transmitting dominant caused resynchronization");
+
+        configure_and_sync(4'd3, 3'd3, 2'd1);
+        complete_first_bit(4, 4);
+        @(negedge can_clk);
+        bus_idle = 1'b1;
+        for (n = 0; n < 9; n = n + 1)
+            pulse_tq();
+        n = idle_sample_count;
+        for (integer idle_tq = 0; idle_tq < 9; idle_tq = idle_tq + 1)
+            pulse_tq();
+        if (idle_sample_count != n + 1 || dut.present_seg !== 2'b00)
+            $fatal(1, "BTL stopped sampling while the bus was idle");
 
         $display("BIT TIMING LOGIC TEST PASSED");
         $finish;

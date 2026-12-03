@@ -11,7 +11,7 @@ module bit_destuff (
 
     output reg  destuffed_bit_out,
     output reg  destuffed_bit_valid,
-    output reg  stuff_bit_dropped,
+    output wire stuff_bit_dropped,
     output reg  stuff_error
 );
 
@@ -25,15 +25,17 @@ module bit_destuff (
     reg       next_last_bit;
     reg       next_destuffed_bit_out;
     reg       next_destuffed_bit_valid;
-    reg       next_stuff_bit_dropped;
     reg       next_stuff_error;
+
+    assign stuff_bit_dropped = sample_point && destuff_en &&
+                               (run_len == 3'd5) &&
+                               (raw_bit_in == ~last_bit);
 
     always @(*) begin
         next_run_len             = run_len;
         next_last_bit            = last_bit;
         next_destuffed_bit_out   = destuffed_bit_out;
         next_destuffed_bit_valid = 1'b0;
-        next_stuff_bit_dropped   = 1'b0;
         next_stuff_error         = 1'b0;
 
         if (sample_point) begin
@@ -46,7 +48,6 @@ module bit_destuff (
                 if (run_len == 3'd5) begin
                     if (raw_bit_in == ~last_bit) begin
                         // Valid complementary stuff bit -> drop it from data stream
-                        next_stuff_bit_dropped = 1'b1;
                         next_run_len           = 3'd1;
                         next_last_bit          = raw_bit_in;
                     end else begin
@@ -73,21 +74,18 @@ module bit_destuff (
         if (!can_rst_n_sync) begin
             destuffed_bit_out   <= RECESSIVE;
             destuffed_bit_valid <= 1'b0;
-            stuff_bit_dropped   <= 1'b0;
             stuff_error         <= 1'b0;
             run_len             <= 3'd0;
             last_bit            <= RECESSIVE;
         end else if (destuff_reset) begin
             destuffed_bit_out   <= RECESSIVE;
             destuffed_bit_valid <= 1'b0;
-            stuff_bit_dropped   <= 1'b0;
             stuff_error         <= 1'b0;
             run_len             <= 3'd1;
             last_bit            <= DOMINANT;
         end else begin
             destuffed_bit_out   <= next_destuffed_bit_out;
             destuffed_bit_valid <= next_destuffed_bit_valid;
-            stuff_bit_dropped   <= next_stuff_bit_dropped;
             stuff_error         <= next_stuff_error;
             run_len             <= next_run_len;
             last_bit            <= next_last_bit;

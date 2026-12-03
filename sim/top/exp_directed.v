@@ -93,8 +93,8 @@ module exp;
       $display("  sof_cnt=%0d tx_error_pulses=%0d tx_success_pulses=%0d tx_rd_en=%0d err_acker_high_cycles=%0d acker_dst_pulses=%0d",
          sof_cnt, err_cnt, succ_cnt, rd_cnt, ackerr_hi, ackerr_dst);
       show0("ECR",12'h010); show0("ESR",12'h014); show0("ISR",12'h01C); show0("SR",12'h018);
-      $display("  TX FIFO empty=%0d  rx_state=%0d  bsp.tec=%0d eml.tec=%0d eml.rec=%0d",
-         n0.u_can_ch0.tx_fifo_empty, rs0, n0.u_can_ch0.u_tx_path_core.u_bsp.tec, n0.u_can_ch0.u_eml.tec, n0.u_can_ch0.u_eml.rec);
+      $display("  TX FIFO empty=%0d  rx_state=%0d  eml.tec=%0d eml.rec=%0d",
+         n0.u_can_ch0.tx_fifo_empty, rs0, n0.u_can_ch0.u_eml.tec, n0.u_can_ch0.u_eml.rec);
     end
     if (scen==2 || scen==22) begin
       $display("SCEN2: two nodes, node0 TXs, node1 ACKs. Does node0 receive its own frame?");

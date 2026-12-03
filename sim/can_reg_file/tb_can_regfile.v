@@ -14,6 +14,7 @@ module tb_can_regfile;
     wire [1:0] sjw;
     wire [3:0] tx_dlc;
     wire [3:0] tx_hpb_dlc;
+    reg rx_fifo_full, rx_overflow;
     integer failures;
 
     always #5 pclk = ~pclk;
@@ -31,7 +32,8 @@ module tb_can_regfile;
         .rx_dlcr(32'd0), .rx_dw1r(32'd0), .rx_dw2r(32'd0), .afr_uaf(),
         .afmr1(), .afir1(), .afmr2(), .afir2(), .afmr3(), .afir3(),
         .afmr4(), .afir4(), .tx_busy(1'b0), .tx_fifo_full(1'b0),
-        .tx_hpb_full(1'b0), .rx_not_empty(1'b0), .rx_fifo_full(1'b0),
+        .tx_hpb_full(1'b0), .rx_not_empty(1'b0), .rx_fifo_full(rx_fifo_full),
+        .rx_overflow(rx_overflow),
         .rx_underflow(1'b0), .rx_ok(1'b0), .tx_ok(1'b0), .arblst(1'b0),
         .bus_off(1'b0), .error_status(1'b0), .sleep_mode_entered(1'b0),
         .wakeup_event(1'b0), .error_warning(1'b0), .estat(2'b0), .tec(8'd0),
@@ -71,6 +73,7 @@ module tb_can_regfile;
     initial begin
         pclk = 1'b0; presetn = 1'b0; reg_addr = 12'd0; reg_wr_en = 1'b0;
         reg_rd_en = 1'b0; reg_wdata = 32'd0; reg_wstrb = 4'b0; failures = 0;
+        rx_fifo_full = 1'b0; rx_overflow = 1'b0;
         repeat (2) @(negedge pclk);
         presetn = 1'b1;
 
@@ -88,6 +91,13 @@ module tb_can_regfile;
         if (tx_dlc !== 4'd8) failures = failures + 1;
         check_invalid_dlc_write(12'h034);
         check_invalid_dlc_write(12'h044);
+
+        rx_fifo_full = 1'b1;
+        #1;
+        if (dut.isr_hw_set[25] !== 1'b0) failures = failures + 1;
+        rx_overflow = 1'b1;
+        #1;
+        if (dut.isr_hw_set[25] !== 1'b1) failures = failures + 1;
 
         if (failures == 0)
             $display("CAN REG FILE TEST PASSED");
