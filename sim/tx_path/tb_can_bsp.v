@@ -975,6 +975,112 @@ module tb_can_bsp;
         release u_bsp.bit_tick;
 
         //-------------------------------------------------------------
+        // Test 14: Standard RTR CRC & IDE bit regression (ID=0x080, DLC=1)
+        //-------------------------------------------------------------
+        $display("[TB] Test 14: Standard RTR CRC generation & IDE=0 check...");
+        begin : test14_std_rtr_crc
+            reg        saw_ide_crc_upd;
+            reg        saw_crc_seq;
+            reg        saw_rx_ok;
+            reg [14:0] cap_tx_crc;
+            reg [31:0] cap_idr;
+            integer    cyc14;
+
+            can_rst_n_sync <= 1'b0;
+            tx_frame_avail <= 1'b0;
+            repeat (4) @(posedge can_clk);
+            can_rst_n_sync <= 1'b1;
+            repeat (4) @(posedge can_clk);
+
+            tx_rd_id       <= 29'h080;
+            tx_rd_ide      <= 1'b0;
+            tx_rd_rtr      <= 1'b1;
+            tx_rd_dlc      <= 4'd1;
+            tx_rd_data     <= 64'd0;
+            tx_frame_avail <= 1'b1;
+            force u_bsp.lback_mode = 1'b1;
+
+            saw_ide_crc_upd = 1'b0;
+            saw_crc_seq     = 1'b0;
+            saw_rx_ok       = 1'b0;
+            cap_tx_crc      = 15'd0;
+            cap_idr         = 32'd0;
+
+            for (cyc14 = 0; cyc14 < 10000; cyc14 = cyc14 + 1) begin
+                @(posedge can_clk);
+                if (u_bsp.state == 5'd4 && crc_update_en) begin
+                    saw_ide_crc_upd = 1'b1;
+                    if (crc_bit_in !== 1'b0) begin
+                        $display("[TB ERROR] Test 14: crc_bit_in=%b during ST_IDE for std RTR (expected 0)",
+                                 crc_bit_in);
+                        errors = errors + 1;
+                    end
+                end
+                if (u_bsp.state == 5'd10 && !saw_crc_seq) begin
+                    saw_crc_seq = 1'b1;
+                    cap_tx_crc  = crc_value;
+                end
+                if (rx_ok_pulse && !saw_rx_ok) begin
+                    saw_rx_ok = 1'b1;
+                    cap_idr   = rx_frame_idr;
+                end
+                if (tx_success_pulse) begin
+                    cyc14 = 10000;
+                end
+            end
+
+            release u_bsp.lback_mode;
+            tx_frame_avail <= 1'b0;
+
+            if (!saw_ide_crc_upd) begin
+                $display("[TB ERROR] Test 14: never observed crc_update_en in ST_IDE");
+                errors = errors + 1;
+            end
+            if (!saw_crc_seq || cap_tx_crc !== 15'h2A59) begin
+                $display("[TB ERROR] Test 14: CRC mismatch: got=0x%04h expected=0x2a59",
+                         cap_tx_crc);
+                errors = errors + 1;
+            end
+            if (!saw_rx_ok || cap_idr !== 32'h1000_0001) begin
+                $display("[TB ERROR] Test 14: STD RTR RX IDR mismatch: rx_ok=%b idr=0x%08h (expected 0x10000001)",
+                         saw_rx_ok, cap_idr);
+                errors = errors + 1;
+            end
+        end
+
+        //-------------------------------------------------------------
+        // Test 15: Same-cycle tx_error_detected + bit_tick at ST_EOF[0]
+        //-------------------------------------------------------------
+        $display("[TB] Test 15: Same-cycle TX error + bit_tick at ST_EOF[0]...");
+        begin : test15_eof_err_tick
+            can_rst_n_sync <= 1'b0;
+            repeat (3) @(posedge can_clk);
+            can_rst_n_sync <= 1'b1;
+            repeat (2) @(posedge can_clk);
+
+            @(negedge can_clk);
+            u_bsp.state                  = 5'd14; // ST_EOF
+            u_bsp.bit_cnt                = 6'd0;
+            u_bsp.tx_active              = 1'b1;
+            u_bsp.tx_busy                = 1'b1;
+            u_bsp.error_flag_transmitter = 1'b0;
+            u_bsp.error_flag_start_pending = 1'b0;
+            force u_bsp.sampled_bit  = 1'b0; // dominant during EOF[0] -> bit error
+            force u_bsp.sample_point = 1'b1;
+            force u_bsp.bit_tick     = 1'b1;
+            @(posedge can_clk);
+            #1;
+            if (u_bsp.state !== 5'd16 || tx_rd_en !== 1'b0 || tx_busy !== 1'b1 || err_berr !== 1'b1) begin
+                $display("[TB ERROR] Test 15: state=%0d tx_rd_en=%b tx_busy=%b err_berr=%b",
+                         u_bsp.state, tx_rd_en, tx_busy, err_berr);
+                errors = errors + 1;
+            end
+            release u_bsp.sampled_bit;
+            release u_bsp.sample_point;
+            release u_bsp.bit_tick;
+        end
+
+        //-------------------------------------------------------------
         // Summary
         //-------------------------------------------------------------
         repeat (10) @(posedge can_clk);

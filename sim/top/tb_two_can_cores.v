@@ -164,19 +164,24 @@ module tb_two_can_cores;
         apb_write0(ADDR_BTR, 32'h00000155);
         apb_write1(ADDR_BTR, 32'h00000155);
         apb_write1(ADDR_IER, 32'h00000010);
-        // Queue before enable to verify bus integration blocks early TX.
+        // Queue two frames 1 us and 70 us apart before enabling the bus.
+        #1_000;
         queue0(32'h24600000, 32'h10000000, 32'h5A000000, 32'h0);
+        #70_000;
+        queue0(32'h24600000, 32'h10000000, 32'hA5000000, 32'h0);
         apb_write0(ADDR_SRR, 32'h2);
         apb_write1(ADDR_SRR, 32'h2);
 
         timeout = 0;
-        while (!irq1 && timeout < 10000) begin
+        while ((node1_rx_count < 2 || node0_tx_ok_count < 2) &&
+               timeout < 50000) begin
             @(posedge can_clk);
             timeout = timeout + 1;
         end
 
-        if (!irq1) begin
-            $display("[TB ERROR] Node 1 did not report RX completion.");
+        if (node1_rx_count < 2 || node0_tx_ok_count < 2) begin
+            $display("[TB ERROR] Node 1 did not receive both queued frames: n1_rx=%0d n0_txok=%0d",
+                     node1_rx_count, node0_tx_ok_count);
             errors = errors + 1;
         end else begin
             rx_id = node1.u_can_ch0.u_rx_path.u_rx_fifo.rx_idr;
@@ -186,12 +191,10 @@ module tb_two_can_cores;
             end
         end
 
-        queue0(32'h24600000, 32'h10000000, 32'hA5000000, 32'h0);
         queue1(32'h64200000, 32'h10000000, 32'h5A000000, 32'h0);
 
         timeout = 0;
-        while ((node1_rx_count < 2 || node0_rx_count < 1 ||
-                node0_tx_ok_count < 2 || node1_tx_ok_count < 1) &&
+        while ((node0_rx_count < 1 || node1_tx_ok_count < 1) &&
                timeout < 50000) begin
             @(posedge can_clk);
             timeout = timeout + 1;

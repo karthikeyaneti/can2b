@@ -102,6 +102,8 @@ module tb_dlc8_bug;
 
   task initialize_can_nodes;
     begin
+      data_bit_cnt = 7'd0;
+      prev_dst = 1'b0;
       reset_rtl = 1'b0;
       #5000;
       reset_rtl = 1'b1;
@@ -245,10 +247,58 @@ module tb_dlc8_bug;
              32'h000000AA, 32'h00000000,
              "STD DLC=1 sanity");
 
+    // Exercise every DLC with one fixed eight-byte payload:
+    // 11 22 33 44 88 77 66 55.
+    run_test(32'h24600000, 32'h00000000,
+             32'h44332211, 32'h55667788,
+             32'h24600000, 32'h00000000,
+             32'h00000000, 32'h00000000,
+             "DLC=0 empty payload");
+    run_test(32'h24600000, 32'h10000000,
+             32'h44332211, 32'h55667788,
+             32'h24600000, 32'h10000000,
+             32'h00000011, 32'h00000000,
+             "DLC=1 fixed payload");
+    run_test(32'h24600000, 32'h20000000,
+             32'h44332211, 32'h55667788,
+             32'h24600000, 32'h20000000,
+             32'h00002211, 32'h00000000,
+             "DLC=2 fixed payload");
+    run_test(32'h24600000, 32'h30000000,
+             32'h44332211, 32'h55667788,
+             32'h24600000, 32'h30000000,
+             32'h00332211, 32'h00000000,
+             "DLC=3 fixed payload");
+    run_test(32'h24600000, 32'h40000000,
+             32'h44332211, 32'h55667788,
+             32'h24600000, 32'h40000000,
+             32'h44332211, 32'h00000000,
+             "DLC=4 fixed payload");
+    run_test(32'h24600000, 32'h50000000,
+             32'h44332211, 32'h55667788,
+             32'h24600000, 32'h50000000,
+             32'h44332211, 32'h00000088,
+             "DLC=5 fixed payload");
+    run_test(32'h24600000, 32'h60000000,
+             32'h44332211, 32'h55667788,
+             32'h24600000, 32'h60000000,
+             32'h44332211, 32'h00007788,
+             "DLC=6 fixed payload");
+    run_test(32'h24600000, 32'h70000000,
+             32'h44332211, 32'h55667788,
+             32'h24600000, 32'h70000000,
+             32'h44332211, 32'h00667788,
+             "DLC=7 fixed payload");
+    run_test(32'h24600000, 32'h80000000,
+             32'h44332211, 32'h55667788,
+             32'h24600000, 32'h80000000,
+             32'h44332211, 32'h55667788,
+             "DLC=8 fixed payload");
+
     $display("\n===========================================");
-    $display("  tb_dlc8_bug: PASS=%0d  FAIL=%0d / 4",pass_cnt,fail_cnt);
+    $display("  tb_dlc8_bug: PASS=%0d  FAIL=%0d / 13",pass_cnt,fail_cnt);
     if (fail_cnt==0) begin
-      $display("  ALL PASSED -- DLC=8 bug is FIXED!");
+      $display("  ALL DLC AND PAYLOAD TESTS PASSED!");
     end else begin
       $fatal(1, "  FAILURES REMAIN!");
     end
