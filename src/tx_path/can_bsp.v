@@ -176,6 +176,8 @@ module can_bsp (
     reg [14:0] rx_crc_received;
     reg [14:0] rx_crc_calc;
     reg        rx_ack_drive;
+    reg        rx_ack_pending;
+    reg        rx_crc_delim_done;
     reg        rx_has_error;
     reg        rx_error_counted;
     reg        ack_error_count_pending;
@@ -406,6 +408,8 @@ module can_bsp (
             rx_state        <= RX_IDLE;
             rx_bit_cnt      <= 6'd0;
             rx_ack_drive    <= 1'b0;
+            rx_ack_pending  <= 1'b0;
+            rx_crc_delim_done <= 1'b0;
             rx_has_error    <= 1'b0;
             rx_error_counted <= 1'b0;
             ack_error_count_pending <= 1'b0;
@@ -611,7 +615,8 @@ module can_bsp (
                 ST_EXT_RTR, ST_RESERVED, ST_DLC, ST_DATA,
                 ST_CRC_SEQ, ST_CRC_DELIM, ST_ACK_SLOT, ST_ACK_DELIM,
                 ST_EOF: begin
-                    if (bit_tick && !error_flag_start_pending) begin
+                    if (bit_tick && !error_flag_start_pending &&
+                        !tx_error_detected && !rx_error_detected) begin
                         // Handle stuff bit injection
                         if (insert_stuff) begin
                             insert_stuff   <= 1'b0;
@@ -1031,6 +1036,8 @@ module can_bsp (
                 RX_IDLE: begin
                     destuff_en   <= 1'b0;
                     rx_ack_drive <= 1'b0;
+                    rx_ack_pending <= 1'b0;
+                    rx_crc_delim_done <= 1'b0;
                     rx_has_error <= 1'b0;
 
                     // Detect SOF from bus (dominant 0)
@@ -1193,32 +1200,38 @@ module can_bsp (
                 end
 
                 RX_CRC_DELIM: begin
-                    destuff_en <= 1'b1;
-                    if (sample_point) begin
-                        if (!stuff_bit_dropped) begin
-                            destuff_en <= 1'b0;
-                            if (sampled_bit != RECESSIVE) begin
-                                err_fmer     <= 1'b1;
-                                rx_has_error <= 1'b1;
-                            end
-                            if (rx_crc_error) begin
-                                err_crcer    <= 1'b1;
-                                rx_has_error <= 1'b1;
-                            end
-
-                            // ACK: drive dominant in ACK slot if CRC is good
-                            if ((sampled_bit == RECESSIVE) && !rx_crc_error)
-                                rx_ack_drive <= 1'b1;
-                            else
-                                rx_has_error <= 1'b1;
-                            rx_state <= RX_ACK_SLOT;
+                    destuff_en <= !rx_crc_delim_done;
+                    if (sample_point && !rx_crc_delim_done && !stuff_bit_dropped) begin
+                        destuff_en        <= 1'b0;
+                        rx_crc_delim_done <= 1'b1;
+                        if (sampled_bit != RECESSIVE) begin
+                            err_fmer     <= 1'b1;
+                            rx_has_error <= 1'b1;
                         end
+                        if (rx_crc_error) begin
+                            err_crcer    <= 1'b1;
+                            rx_has_error <= 1'b1;
+                        end
+
+                        // ACK: latch decision and drive dominant during ACK slot
+                        if ((sampled_bit == RECESSIVE) && !rx_crc_error)
+                            rx_ack_pending <= 1'b1;
+                        else begin
+                            rx_ack_pending <= 1'b0;
+                            rx_has_error   <= 1'b1;
+                        end
+                    end
+                    if (bit_tick && rx_crc_delim_done) begin
+                        rx_ack_drive      <= rx_ack_pending;
+                        rx_ack_pending    <= 1'b0;
+                        rx_crc_delim_done <= 1'b0;
+                        rx_state          <= RX_ACK_SLOT;
                     end
                 end
 
                 RX_ACK_SLOT: begin
                     destuff_en <= 1'b0;
-                    if (sample_point) begin
+                    if (bit_tick) begin
                         rx_ack_drive <= 1'b0;
                         rx_state     <= RX_ACK_DELIM;
                     end
@@ -1227,11 +1240,11 @@ module can_bsp (
                 RX_ACK_DELIM: begin
                     destuff_en   <= 1'b0;
                     rx_ack_drive <= 1'b0;
-                    if (sample_point) begin
-                        if (sampled_bit != RECESSIVE) begin
-                            err_fmer     <= 1'b1;
-                            rx_has_error <= 1'b1;
-                        end
+                    if (sample_point && sampled_bit != RECESSIVE) begin
+                        err_fmer     <= 1'b1;
+                        rx_has_error <= 1'b1;
+                    end
+                    if (bit_tick) begin
                         rx_state   <= RX_EOF;
                         rx_bit_cnt <= 6'd6;
                     end
@@ -1252,13 +1265,12 @@ module can_bsp (
                                 rx_frame_valid <= 1'b1;
                                 rx_ok_pulse    <= 1'b1;
 
-                                // Pack IDR per DS791 / Xilinx CAN AXI spec
                                 if (rx_ide_bit) begin
                                     // Extended: {ID[28:18], SRR(1), IDE(1), ID[17:0], RTR}
                                     rx_frame_idr <= {rx_base_id, 1'b1, 1'b1, rx_ext_id, rx_ext_rtr};
                                 end else begin
-                                    // Standard: {ID[10:0], RTR, IDE(0), 19'd0}
-                                    rx_frame_idr <= {rx_base_id, rx_srr_rtr, 1'b0, 19'd0};
+                                    // Standard: {ID[10:0], SRR(0), IDE(0), 18'd0, RTR}
+                                    rx_frame_idr <= {rx_base_id, 1'b0, 1'b0, 18'd0, rx_srr_rtr};
                                 end
 
                                 rx_frame_dlcr <= {rx_dlc_reg, 28'd0};
@@ -1283,6 +1295,8 @@ module can_bsp (
                 rx_state          <= RX_IDLE;
                 rx_bit_cnt        <= 6'd0;
                 rx_ack_drive      <= 1'b0;
+                rx_ack_pending    <= 1'b0;
+                rx_crc_delim_done <= 1'b0;
                 rx_has_error      <= 1'b1;
                 rx_ifs_cnt        <= 2'd3;
                 destuff_en        <= 1'b0;
@@ -1297,6 +1311,8 @@ module can_bsp (
                 rx_has_error         <= 1'b1;
                 rx_state             <= RX_IDLE;
                 rx_ack_drive         <= 1'b0;
+                rx_ack_pending       <= 1'b0;
+                rx_crc_delim_done    <= 1'b0;
                 rx_ifs_cnt           <= 2'd3;
                 destuff_en           <= 1'b0;
                 destuff_reset        <= 1'b1;
@@ -1320,7 +1336,8 @@ module can_bsp (
                 error_delim_rec_count <= 4'd0;
                 state <= ST_ERROR_FLAG;
                 bit_cnt <= 6'd0;
-                if (!error_flag_transmitter) begin
+                if (rx_error_detected ||
+                    (!tx_error_detected && !error_flag_transmitter)) begin
                     tx_active <= 1'b1;
                     tx_busy <= 1'b0;
                 end
